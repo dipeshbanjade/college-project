@@ -1,0 +1,5 @@
+npm i express
+npm i install mongoose jsonwebtoken bcrypt.js nodemailer validator
+npm install -D nodemon
+npm install -D @types/jsonwebtoken @types/bcryptjs @types/validator
+npm install dotenv
