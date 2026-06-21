@@ -42,12 +42,17 @@ const userSchema = new Schema<IUser>(
       maxlength: [13, "Phone number should not exceed 13 characters"],
     },
 
-    userlevel: {
+    userRole: {
       type: String,
 
       enum: ["sup", "user", "teacher", "admin"],
 
       default: "user",
+    },
+
+    loginStep: {
+      type: Number,
+      default: 1,
     },
 
     isActive: {

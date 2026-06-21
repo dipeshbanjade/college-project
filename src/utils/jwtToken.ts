@@ -6,11 +6,14 @@ const sendJwtToken = (user: any, statusCode: number, res: any) => {
     httpOnly: true,
   };
 
+  // Convert user to object and add token
+  const userObject = user.toObject ? user.toObject() : { ...user };
+  userObject.token = token;
+
   res.status(statusCode).cookie("token", token, options).json({
     success: true,
+    loginUser: userObject, // Make sure loginStep is included here
     token,
-    user,
   });
 };
-
 export default sendJwtToken;

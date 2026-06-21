@@ -10,16 +10,22 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { fullname, username, password, phoneNo, profilePic, userlevel } =
-        req.body;
-
+      const {
+        fullname,
+        username,
+        password,
+        userRole,
+        loginStep,
+        confirmPassword,
+      } = req.body;
+      // TODO validation here
+      console.log(req.body, "reached register");
       const user = (await User.create({
         fullname,
         username,
         password,
-        phoneNo,
-        profilePic,
-        userlevel,
+        userRole,
+        loginStep,
       })) as IUser;
       sendJwtToken(user, 201, res);
     } catch (error: any) {
@@ -184,6 +190,8 @@ class UserController {
       });
     }
   }
+
+  async getUserSubjects() {}
 }
 
 export default new UserController();

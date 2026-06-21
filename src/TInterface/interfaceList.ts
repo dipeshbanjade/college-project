@@ -4,7 +4,8 @@ export interface IUser extends Document {
   fullname: string;
   username: string;
   password: string;
-
+  userRole: String;
+  loginStep: Number;
   profilePic: {
     public_id: string;
     url: string;
@@ -31,6 +32,8 @@ export interface ICategory extends Document {
     public_id: string;
     url: string;
   };
+  isActive: boolean;
+  isDeleted: boolean;
 }
 
 export interface ISubCategory extends Document {
