@@ -1,22 +1,64 @@
-import mongoose from "mongoose";
+import { Schema, model, Types } from "mongoose";
 import { IUserCurrentAssign } from "../TInterface/interfaceList";
-const userCurrentAssignSchema = new mongoose.Schema<IUserCurrentAssign>(
+
+const userCurrentAssignSchema = new Schema<IUserCurrentAssign>(
   {
     userId: {
-      type: mongoose.Schema.Types.ObjectId as any,
+      type: Schema.Types.ObjectId,
       ref: "User",
       required: [true, "User ID is required"],
     },
-    categoryId: {
-      type: mongoose.Schema.Types.ObjectId as any,
-      ref: "Category",
-      required: [true, "Category ID is required"],
-    },
-    subCategoryId: {
-      type: mongoose.Schema.Types.ObjectId as any,
-      ref: "SubCategory",
-      required: [true, "SubCategory ID is required"],
-    },
+    assignMenu: [
+      {
+        categoryId: {
+          type: Schema.Types.ObjectId,
+          ref: "Category",
+          required: [true, "Category ID is required"],
+        },
+        categoryName: {
+          type: String,
+          required: [true, "Category name is required"],
+        },
+        isActive: {
+          type: Boolean,
+          default: true,
+        },
+        submenu: [
+          {
+            subCatId: {
+              type: Schema.Types.ObjectId,
+              ref: "SubCategory",
+              required: [true, "SubCategory ID is required"],
+            },
+            subCatName: {
+              type: String,
+              required: [true, "SubCategory name is required"],
+            },
+            isActive: {
+              type: Boolean,
+              default: true,
+            },
+            subjectMenu: [
+              {
+                subsubCatId: {
+                  type: Schema.Types.ObjectId,
+                  ref: "SubSubCategory",
+                  required: [true, "SubSubCategory ID is required"],
+                },
+                subsubcatName: {
+                  type: String,
+                  required: [true, "SubSubCategory name is required"],
+                },
+                isActive: {
+                  type: Boolean,
+                  default: true,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
     currentActive: {
       type: Boolean,
       default: true,
@@ -24,7 +66,8 @@ const userCurrentAssignSchema = new mongoose.Schema<IUserCurrentAssign>(
   },
   { timestamps: true },
 );
-export default mongoose.model<IUserCurrentAssign>(
+
+export default model<IUserCurrentAssign>(
   "UserCurrentAssign",
   userCurrentAssignSchema,
 );

@@ -44,6 +44,14 @@ const subSubCategorySchema = new Schema<ISubSubCategory>(
         // required: [true, "Thumbnail URL is required"],
       },
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+    },
   },
   { timestamps: true },
 );

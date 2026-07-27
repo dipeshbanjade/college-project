@@ -45,7 +45,7 @@ const userSchema = new Schema<IUser>(
     userRole: {
       type: String,
 
-      enum: ["sup", "user", "teacher", "admin"],
+      enum: ["sup", "user", "teacher"],
 
       default: "user",
     },
@@ -53,6 +53,19 @@ const userSchema = new Schema<IUser>(
     loginStep: {
       type: Number,
       default: 1,
+    },
+
+    catId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Category",
+    },
+    subcatId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SubCategory",
+    },
+    subsubCatId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SubSubCategory",
     },
 
     isActive: {
@@ -85,9 +98,13 @@ userSchema.methods.getJwtToken = function (): string {
     "Inside getJwtToken - JWT_EXPIRES_TIME:",
     process.env.JWT_EXPIRES_TIME,
   );
-  return jwt.sign({ id: this._id }, process.env.JWT_SECRET as string, {
-    expiresIn: process.env.JWT_EXPIRES_TIME as SignOptions["expiresIn"],
-  });
+  return jwt.sign(
+    { id: this._id, userRole: this.userRole },
+    process.env.JWT_SECRET as string,
+    {
+      expiresIn: process.env.JWT_EXPIRES_TIME as SignOptions["expiresIn"],
+    },
+  );
 };
 
 // Compare Password

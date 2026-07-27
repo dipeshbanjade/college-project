@@ -1,4 +1,3 @@
-import Module from "node:module";
 import mongoose, { Schema, Document, Model } from "mongoose";
 import { ICategory } from "../TInterface/interfaceList";
 

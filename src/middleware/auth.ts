@@ -52,6 +52,7 @@ import User from "../model/user";
 // Define the decoded token type
 interface DecodedToken {
   id: string;
+  userRole?: string;
   iat: number;
   exp: number;
 }
@@ -61,12 +62,14 @@ interface UserPayload {
   id: string;
   fullname: string;
   username: string;
-  userlevel: string;
+  userRole: string;
   phoneNo?: string;
   profilePic?: any[];
   _id?: string;
   loginStep?: number;
-  sector?: string;
+  catId?: string;
+  subcatId?: string;
+  subsubCatId?: string;
 }
 
 // Extend Express Request
@@ -119,11 +122,13 @@ const isAuthenticated = async (
       _id: user._id.toString(),
       fullname: user.fullname,
       username: user.username,
-      userlevel: user.userlevel || "user",
+      userRole: user.userRole || "user",
       phoneNo: user.phoneNo,
       profilePic: user.profilePic,
-      loginStep: user.loginStep,
-      sector: user.sector?.toString(),
+      loginStep: user.loginStep as number,
+      catId: user.catId?.toString(),
+      subcatId: user.subcatId?.toString(),
+      subsubCatId: user.subsubCatId?.toString(),
     };
 
     next();
@@ -135,5 +140,18 @@ const isAuthenticated = async (
     });
   }
 };
+
+// Restrict a route to specific userRole(s). Must run after isAuthenticated.
+export const authorize =
+  (...allowedRoles: string[]) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user || !allowedRoles.includes(req.user.userRole)) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: You do not have access to this resource",
+      });
+    }
+    next();
+  };
 
 export default isAuthenticated;

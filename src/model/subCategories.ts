@@ -22,7 +22,7 @@ const subCategorySchema = new mongoose.Schema<ISubCategory>(
     categoryId: {
       type: mongoose.Schema.Types.ObjectId as any,
       ref: "Category",
-      required: [true, "Category ID is required"],
+      // required: [true, "Category ID is required"],
     },
     thumbnail: {
       public_id: {
@@ -33,6 +33,14 @@ const subCategorySchema = new mongoose.Schema<ISubCategory>(
         type: String,
         // required: [true, "Thumbnail URL is required"],
       },
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
     },
   },
   { timestamps: true },
