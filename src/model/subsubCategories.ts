@@ -4,8 +4,14 @@ const subSubCategorySchema = new Schema<ISubSubCategory>(
   {
     name: {
       type: String,
-      required: [true, "SubSubCategory name is required"],
-      unique: true,
+      // required: [true, "SubSubCategory name is required"],
+      // unique: true,
+      trim: true,
+    },
+    subjectId: {
+      type: moongoose.Schema.Types.ObjectId as any,
+      ref: "Subject",
+      required: [true, "Subject id is required"],
       trim: true,
     },
     description: {

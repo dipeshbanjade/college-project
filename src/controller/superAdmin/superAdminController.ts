@@ -4,6 +4,7 @@ import teacherSubject from "../../model/teacherSubject";
 import subCategories from "../../model/subCategories";
 import subsubCategories from "../../model/subsubCategories";
 import userCurrentAssign from "../../model/userCurrentAssign";
+import subject from "../../model/subject";
 class superAdminController {
   async fetchTeacherSubject(
     req: Request,
@@ -234,13 +235,7 @@ class superAdminController {
         subjects,
       } = req.body;
 
-      if (
-        !userId ||
-        !categoryId ||
-        !categoryName ||
-        !subCatId ||
-        !subCatName
-      ) {
+      if (!userId || !categoryId || !categoryName || !subCatId || !subCatName) {
         res.status(400).json({
           success: false,
           message:
@@ -334,6 +329,168 @@ class superAdminController {
       res.status(200).json({
         success: true,
         data,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  async saveSubject(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const subjectName = (req.body?.subjectName as string)?.trim();
+      console.log(req.body, "subjectLength");
+      if (!subjectName || subjectName.length < 3) {
+        res.status(400).json({
+          success: false,
+          message: "subject name required at least more than 3 character",
+        });
+        return;
+      }
+
+      const isExists = await subject.findOne({
+        subjectName: { $regex: `^${subjectName}$`, $options: "i" },
+        isDelete: false,
+      });
+
+      if (isExists) {
+        res.status(409).json({
+          success: false,
+          message: "subject name found duplicated",
+        });
+        return;
+      }
+
+      const saveData = await subject.create({
+        subjectName,
+        isDelete: false,
+        isActive: true,
+        createdBy: req?.user?._id,
+      });
+
+      res.status(201).json({
+        success: true,
+        message: `Subject created: ${subjectName}`,
+        data: saveData,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  async editSubject(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const subjectId = req.params.id as string;
+      const subjectName = (req.body?.subjectName as string)?.trim();
+
+      if (!subjectName || subjectName.length < 3) {
+        res.status(400).json({
+          success: false,
+          message: "Subject name must be at least 3 characters",
+        });
+        return;
+      }
+
+      const duplicate = await subject.findOne({
+        _id: { $ne: subjectId },
+        subjectName: { $regex: `^${subjectName}$`, $options: "i" },
+        isDelete: false,
+      });
+      if (duplicate) {
+        res.status(409).json({
+          success: false,
+          message: "Subject name found duplicated",
+        });
+        return;
+      }
+
+      const updatedSubject = await subject.findOneAndUpdate(
+        { _id: subjectId, isDelete: false },
+        { subjectName },
+        { new: true, runValidators: true },
+      );
+
+      if (!updatedSubject) {
+        res.status(404).json({
+          success: false,
+          message: "Subject not found",
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: `Subject updated: ${subjectName}`,
+        data: updatedSubject,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  async fetchSubject(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const page = parseInt(req?.query?.page as string) || 1;
+      const limit = parseInt(req?.query?.limit as string) || 20;
+      const skip = (page - 1) * limit;
+      const searchQuery = req?.query?.search as string;
+      const withPagination = req?.query?.withPagination as string;
+
+      // lightweight list (e.g. for dropdowns) — no pagination applied
+      if (withPagination === "true") {
+        const subjects = await subject
+          .find({ isActive: true, isDelete: false }, { _id: 1, subjectName: 1 })
+          .sort({ subjectName: 1 });
+        res.status(200).json({
+          success: true,
+          data: subjects,
+        });
+        return;
+      }
+
+      const searchMatch: any = { isDelete: false };
+      if (searchQuery) {
+        searchMatch.subjectName = { $regex: searchQuery, $options: "i" };
+      }
+
+      const [data, total] = await Promise.all([
+        subject
+          .find(searchMatch)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit),
+        subject.countDocuments(searchMatch),
+      ]);
+
+      res.status(200).json({
+        success: true,
+        data,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
       });
     } catch (error: any) {
       res.status(500).json({

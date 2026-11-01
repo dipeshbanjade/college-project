@@ -1,9 +1,11 @@
 import { Request, Response, NextFunction } from "express";
 import User from "../model/user";
+import { Types } from "mongoose";
 import SubCategory from "../model/subCategories";
 import { IUser } from "../TInterface/interfaceList";
 import sendJwtToken from "../utils/jwtToken";
 import jwt from "jsonwebtoken";
+import companyProfile from "../model/companyProfile";
 import {
   checkCategoryValidation,
   checkEmailExists,
@@ -25,6 +27,7 @@ class UserController {
         loginStep,
         confirmPassword,
         catId,
+        deviceId,
       } = req.body;
 
       const errors = checkMyValidation({
@@ -41,6 +44,30 @@ class UserController {
         return;
       }
 
+      // No profile saved yet defaults to allowed — see getPublicSettings.
+      const profile = await companyProfile
+        .findOne()
+        .select("allowLearnerRegistration");
+      if (profile?.allowLearnerRegistration === false) {
+        res.status(403).json({
+          success: false,
+          message: "Learner registration is currently closed.",
+        });
+        return;
+      }
+
+      if (deviceId) {
+        const deviceInUse = await User.findOne({ deviceId });
+        if (deviceInUse) {
+          res.status(400).json({
+            success: false,
+            message:
+              "This device has already been used to register an account.",
+          });
+          return;
+        }
+      }
+
       const user = (await User.create({
         fullname,
         username,
@@ -48,6 +75,9 @@ class UserController {
         userRole,
         loginStep,
         catId,
+        deviceId,
+        registrationIp: req.ip,
+        isApproved: false,
       })) as IUser;
       await sendJwtToken(user, 201, res);
     } catch (error: any) {
@@ -91,6 +121,35 @@ class UserController {
 
         return;
       }
+
+      if (!user.isActive) {
+        res.status(403).json({
+          success: false,
+          message:
+            "Your account has been deactivated. Please contact the administrator.",
+        });
+        return;
+      }
+
+      // Self-registered learners get a 24h grace login window, then need
+      // a superadmin to approve them before they can log in again. Gated
+      // on deviceId (only ever set by the new registration flow) so
+      // accounts that pre-date this feature — which never had deviceId
+      // captured and would otherwise hydrate isApproved as false via the
+      // schema default — aren't retroactively locked out.
+      if (user.userRole === "user" && !user.isApproved && user.deviceId) {
+        const hoursSinceRegistration =
+          (Date.now() - new Date(user.createdAt).getTime()) / (1000 * 60 * 60);
+        if (hoursSinceRegistration >= 24) {
+          res.status(403).json({
+            success: false,
+            message:
+              "Your free trial has ended. Your account is awaiting superadmin approval.",
+          });
+          return;
+        }
+      }
+
       await sendJwtToken(user, 200, res);
     } catch (error: any) {
       res.status(500).json({
@@ -270,6 +329,39 @@ class UserController {
     }
   }
 
+  // Onboarding step 2 — the learner picks which subject(s) they take
+  // within the grade they just chose via saveUserSubcategories.
+  async saveUserSubjects(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { subSubCategoryIds } = req.body;
+      if (!Array.isArray(subSubCategoryIds) || subSubCategoryIds.length === 0) {
+        res.status(400).json({
+          success: false,
+          message: "Select at least one subject",
+        });
+        return;
+      }
+
+      const user = await User.findById(req.user?.id);
+      if (!user) {
+        res.status(404).json({ success: false, message: "User not found" });
+        return;
+      }
+
+      await User.updateOne(
+        { _id: req.user?.id },
+        { $set: { subsubCatId: subSubCategoryIds } },
+      );
+      res.status(200).json({ success: true, message: "Subjects saved" });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
   async fetchAllUserByRole(
     req: Request,
     res: Response,
@@ -277,7 +369,30 @@ class UserController {
   ): Promise<void> {
     try {
       const roleName = req.params.role || "user";
+      if (req.user?.userRole === "teacher" && roleName !== "user") {
+        res.status(403).json({
+          success: false,
+          message: "Teachers can view learners only",
+        });
+        return;
+      }
       const searchQuery = (req.query.search as string) || "";
+      const gradeId = req.query.subCatId as string | undefined;
+      if (gradeId && !Types.ObjectId.isValid(gradeId)) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid grade id",
+        });
+        return;
+      }
+      const catId = req.query.catId as string | undefined;
+      if (catId && !Types.ObjectId.isValid(catId)) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid category id",
+        });
+        return;
+      }
       const havePagination = req.query.havePagination !== "false";
       const page = Math.max(parseInt(req.query.page as string) || 1, 1);
       const limit = Math.min(
@@ -286,6 +401,12 @@ class UserController {
       );
 
       const matchStage: Record<string, any> = { userRole: roleName };
+      if (gradeId) {
+        matchStage.subcatId = new Types.ObjectId(gradeId);
+      }
+      if (catId) {
+        matchStage.catId = new Types.ObjectId(catId);
+      }
       if (searchQuery) {
         const searchRegex = new RegExp(escapeRegex(searchQuery), "i");
         matchStage.$or = [
@@ -321,12 +442,20 @@ class UserController {
             as: "SubSubCategory",
           },
         },
+        // Sort while createdAt is still on the document — the $project
+        // below drops every field it doesn't list, so sorting after it
+        // would silently sort on a field that no longer exists.
+        { $sort: { createdAt: -1 } },
         {
           $project: {
             fullname: 1,
             username: 1,
             profilePic: 1,
             phoneNo: 1,
+            createdAt: 1,
+            isApproved: 1,
+            isActive: 1,
+            grade: { $arrayElemAt: ["$SubCategory", 0] },
             "Category._id": 1,
             "Category.name": 1,
             "SubCategory._id": 1,
@@ -335,12 +464,19 @@ class UserController {
             "SubSubCategory.name": 1,
           },
         },
-        { $sort: { createdAt: -1 } },
       ];
 
       if (!havePagination) {
         const userList = await User.aggregate(pipeline);
-        res.status(200).json({ success: true, data: userList });
+        res.status(200).json({
+          success: true,
+          data: userList,
+          permissions: {
+            canAdd: req.user?.userRole === "sup",
+            canEdit: ["sup", "teacher"].includes(req.user?.userRole || ""),
+            canDelete: req.user?.userRole === "sup",
+          },
+        });
         return;
       }
 
@@ -357,6 +493,11 @@ class UserController {
       res.status(200).json({
         success: true,
         data: result?.data || [],
+        permissions: {
+          canAdd: req.user?.userRole === "sup",
+          canEdit: ["sup", "teacher"].includes(req.user?.userRole || ""),
+          canDelete: req.user?.userRole === "sup",
+        },
         pagination: {
           page,
           limit,
@@ -385,8 +526,8 @@ class UserController {
         password,
         confirmPassword,
         catId,
-        // subcatId,
-        // subsubCatId,
+        subcatId,
+        subsubCatId,
         userRole,
       } = req.body;
 
@@ -422,8 +563,10 @@ class UserController {
         userRole,
         loginStep: 2,
         catId,
-        // subcatId,
-        // subsubCatId,
+        subcatId,
+        subsubCatId,
+        // Admin created this account directly — no approval gate needed.
+        isApproved: true,
       })) as IUser;
 
       res.status(201).json({
@@ -453,6 +596,13 @@ class UserController {
         });
         return;
       }
+      if (req.user?.userRole === "teacher" && user.userRole !== "user") {
+        res.status(403).json({
+          success: false,
+          message: "Teachers can edit learners only",
+        });
+        return;
+      }
       res.status(200).json({
         success: true,
         user,
@@ -477,6 +627,13 @@ class UserController {
         res.status(404).json({
           success: false,
           message: "User not found",
+        });
+        return;
+      }
+      if (req.user?.userRole === "teacher" && user.userRole !== "user") {
+        res.status(403).json({
+          success: false,
+          message: "Teachers can edit learners only",
         });
         return;
       }
@@ -517,6 +674,37 @@ class UserController {
     }
   }
 
+  async approveUser(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { userId } = req.params;
+      const user = await User.findById(userId);
+      if (!user) {
+        res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+        return;
+      }
+
+      user.isApproved = true;
+      await user.save();
+
+      res.status(200).json({
+        success: true,
+        message: `${user.fullname} has been approved`,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
   async deleteUser(
     req: Request,
     res: Response,
@@ -541,6 +729,137 @@ class UserController {
         success: true,
         message: "User deleted successfully",
       });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  async changeLearnerPassword(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { userId } = req.params;
+      const { newPassword, confirmPassword } = req.body;
+
+      if (!newPassword || newPassword.length < 6) {
+        res.status(400).json({
+          success: false,
+          message: "Password must be at least 6 characters",
+        });
+        return;
+      }
+      if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+        res.status(400).json({
+          success: false,
+          message: "Password and confirmPassword do not match",
+        });
+        return;
+      }
+
+      // Usable for both learners and teachers — a superadmin resets
+      // either from their respective management page.
+      const targetUser = await User.findOne({
+        _id: userId,
+        userRole: { $in: ["user", "teacher"] },
+      });
+      if (!targetUser) {
+        res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+        return;
+      }
+
+      targetUser.password = newPassword;
+      await targetUser.save();
+      res.status(200).json({
+        success: true,
+        message: "Password changed successfully",
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  // Toggles a learner's or teacher's login access. isActive defaults to
+  // false so the existing "Deactivate" call sites (which send no body)
+  // keep working unchanged; pass isActive: true to reactivate.
+  async setUserActiveStatus(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { userId } = req.params;
+      const isActive =
+        typeof req.body?.isActive === "boolean" ? req.body.isActive : false;
+
+      const targetUser = await User.findOneAndUpdate(
+        { _id: userId, userRole: { $in: ["user", "teacher"] } },
+        { $set: { isActive } },
+        { new: true },
+      );
+
+      if (!targetUser) {
+        res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: `${targetUser.fullname} ${isActive ? "activated" : "deactivated"} successfully`,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  // Superadmin impersonation — issues a real login token for the target
+  // teacher/learner without their password, so support/debugging can see
+  // exactly what that account sees. Never allowed against another sup.
+  async loginAsUser(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const { userId } = req.params;
+      const targetUser = await User.findOne({
+        _id: userId,
+        userRole: { $in: ["user", "teacher"] },
+      });
+
+      if (!targetUser) {
+        res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+        return;
+      }
+
+      if (!targetUser.isActive) {
+        res.status(403).json({
+          success: false,
+          message: "This account is deactivated.",
+        });
+        return;
+      }
+
+      await sendJwtToken(targetUser, 200, res);
     } catch (error: any) {
       res.status(500).json({
         success: false,

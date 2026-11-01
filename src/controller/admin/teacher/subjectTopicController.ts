@@ -130,7 +130,7 @@ class subjectTopicController {
       const updatedChapter = await chapter.findByIdAndUpdate(
         id,
         { chapterTitle, chapterDesc, chapterThumbnail, orderColumn },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
 
       if (!updatedChapter) {

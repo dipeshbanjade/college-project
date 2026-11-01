@@ -1,5 +1,6 @@
 import chapter from "../../model/chapter";
 import { NextFunction, Request, Response } from "express";
+import { getUserSubjectList } from "../helper/helper";
 
 class learnerController {
   async learnerInitData(
@@ -8,7 +9,7 @@ class learnerController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const subjectId = req.query?.subjectId as string | undefined;
+      const requestedSubjectId = req.query?.subjectId as string | undefined;
       const userId = req.user?._id;
       const catId = req.user?.catId;
       const subcatId = req.user?.subcatId;
@@ -22,16 +23,25 @@ class learnerController {
         return;
       }
 
+      // Every subject offered in the learner's grade, not just the ones
+      // they picked during onboarding — that's what the "switch subject"
+      // dropdown on the dashboard lets them browse.
+      const subjectList = await getUserSubjectList(catId, subcatId);
+      const selectedSubjectId =
+        requestedSubjectId ?? subjectList[0]?._id?.toString();
+
       const chapters = await chapter.find({
         categoryId: catId,
         subCategoryId: subcatId,
         isDeleted: false,
-        ...(subjectId && { subSubCategoryId: subjectId }),
+        ...(selectedSubjectId && { subSubCategoryId: selectedSubjectId }),
       });
 
       res.status(200).json({
         success: true,
         data: {
+          subjectList,
+          selectedSubjectId,
           chapters,
         },
       });

@@ -8,17 +8,23 @@ import userRoutes from "./routes/learner/userRoutes";
 import allCategories from "./routes/admin/allCategories";
 import teacherRoutes from "./routes/admin/teacherRoutes";
 import superadmin from "./routes/admin/superadmin";
+import noticeRoutes from "./routes/noticeRoutes";
+import examRoutes from "./routes/exam/examRoutes";
+import companyProfileRoutes from "./routes/companyProfile/companyProfileRoutes";
 const envPath = path.resolve(process.cwd(), "src", ".env");
 dotenv.config({ path: envPath });
 const app = express();
 app.use(
   cors({
-    origin: "http://localhost:3000",
+    origin: process.env.frontend_url || "http://localhost:3000",
     credentials: true,
   }),
 );
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Raised from Express's 100kb default — exam header logos/images are sent
+// as base64 JSON, which blows past 100kb almost immediately.
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+app.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
 app.use(cookieParser());
 app.get("/test", (req, res) => {
   res.json({ message: "Server is working!" });
@@ -27,6 +33,9 @@ app.use("/api", userRoutes);
 app.use("/api/admin", allCategories);
 app.use("/api/teacher", teacherRoutes);
 app.use("/api/superadmin", superadmin);
+app.use("/api/notices", noticeRoutes);
+app.use("/api/exam", examRoutes);
+app.use("/api/company-profile", companyProfileRoutes);
 databaseConnect().catch((error) => {
   console.error("Database connection failed:", error);
   process.exit(1);

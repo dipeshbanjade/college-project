@@ -22,7 +22,7 @@ class AssignmentSubmissionController {
       const submission = await AssignmentSubmission.findOneAndUpdate(
         { userId, assignmentId },
         { userId, chapterId, assignmentId, answerText, submittedAt: new Date() },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
       );
 
       res.status(200).json({

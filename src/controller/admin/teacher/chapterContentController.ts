@@ -1,4 +1,7 @@
 import { Request, Response } from "express";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import chapter from "../../../model/chapter";
 
 class chapterContentController {
@@ -47,9 +50,10 @@ class chapterContentController {
       const { title, content } = req.body;
 
       if (!title?.trim()) {
-        res
-          .status(400)
-          .json({ success: false, message: "Content title should not be empty" });
+        res.status(400).json({
+          success: false,
+          message: "Content title should not be empty",
+        });
         return;
       }
 
@@ -74,9 +78,10 @@ class chapterContentController {
       const { title, content } = req.body;
 
       if (!title?.trim()) {
-        res
-          .status(400)
-          .json({ success: false, message: "Content title should not be empty" });
+        res.status(400).json({
+          success: false,
+          message: "Content title should not be empty",
+        });
         return;
       }
 
@@ -120,7 +125,11 @@ class chapterContentController {
         return;
       }
 
-      (chapterDoc.chapterVideo ??= []).push({ title, videoLink: { url }, order });
+      (chapterDoc.chapterVideo ??= []).push({
+        title,
+        videoLink: { url },
+        order,
+      });
       await chapterDoc.save();
 
       res.status(201).json({ success: true, data: chapterDoc });
@@ -191,6 +200,110 @@ class chapterContentController {
     }
   }
 
+  async uploadPdf(req: Request, res: Response): Promise<void> {
+    try {
+      const file = req.file;
+      const { chapterId } = req.params;
+      const title = (req.body.title as string | undefined)?.trim();
+      if (!file) {
+        res.status(400).json({
+          success: false,
+          message: "Please upload a PDF, DOC, DOCX, or image",
+        });
+        return;
+      }
+      if (!title) {
+        res
+          .status(400)
+          .json({ success: false, message: "Book title is required" });
+        return;
+      }
+
+      const chapterDoc = await chapter
+        .findById(chapterId)
+        .select("subCategoryId chapterPdf");
+      if (!chapterDoc) {
+        res.status(404).json({ success: false, message: "Chapter not found" });
+        return;
+      }
+
+      const gradeDirectory = path.resolve(
+        process.cwd(),
+        "assets",
+        "grades",
+        chapterDoc.subCategoryId.toString(),
+      );
+      await fs.mkdir(gradeDirectory, { recursive: true });
+      const originalExtension = path.extname(file.originalname).toLowerCase();
+      const safeExtension = [".pdf", ".png", ".jpg", ".jpeg", ".webp"].includes(
+        originalExtension,
+      )
+        ? originalExtension
+        : ".bin";
+      const fileName = `${randomUUID()}${safeExtension}`;
+      await fs.writeFile(path.join(gradeDirectory, fileName), file.buffer);
+
+      const url = `${req.protocol}://${req.get("host")}/assets/grades/${chapterDoc.subCategoryId}/${fileName}`;
+      (chapterDoc.chapterPdf ??= []).push({ title, file: { url } } as any);
+      await chapterDoc.save();
+      res.status(201).json({ success: true, data: chapterDoc, url });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  async viewPdf(req: Request, res: Response): Promise<void> {
+    try {
+      const { chapterId, itemId } = req.params;
+      const chapterDoc = await chapter
+        .findById(chapterId)
+        .select("subCategoryId chapterPdf");
+      if (!chapterDoc) {
+        res.status(404).json({ success: false, message: "Chapter not found" });
+        return;
+      }
+      if (
+        req.user?.userRole === "user" &&
+        req.user.subcatId !== chapterDoc.subCategoryId.toString()
+      ) {
+        res.status(403).json({
+          success: false,
+          message: "This book is not available for your grade",
+        });
+        return;
+      }
+      const item = (chapterDoc.chapterPdf as any)?.id(itemId);
+      if (!item?.file?.url) {
+        res.status(404).json({ success: false, message: "Book not found" });
+        return;
+      }
+      const assetPath = item.file.url.startsWith("http")
+        ? new URL(item.file.url).pathname
+        : item.file.url;
+      const assetsRoot = path.resolve(process.cwd(), "assets");
+      const filePath = path.resolve(process.cwd(), `.${assetPath}`);
+      if (!filePath.startsWith(`${assetsRoot}${path.sep}`)) {
+        res.status(400).json({ success: false, message: "Invalid book path" });
+        return;
+      }
+      const extension = path.extname(filePath).toLowerCase();
+      if ([".doc", ".docx"].includes(extension)) {
+        res.status(415).json({
+          success: false,
+          message:
+            "Word files are not supported in the book viewer. Convert the file to PDF.",
+        });
+        return;
+      }
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.sendFile(filePath);
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
   async updatePdf(req: Request, res: Response): Promise<void> {
     try {
       const { chapterId, itemId } = req.params;
@@ -231,9 +344,10 @@ class chapterContentController {
       const { title, hint, deadline } = req.body;
 
       if (!title?.trim()) {
-        res
-          .status(400)
-          .json({ success: false, message: "Assignment title should not be empty" });
+        res.status(400).json({
+          success: false,
+          message: "Assignment title should not be empty",
+        });
         return;
       }
 
@@ -258,9 +372,10 @@ class chapterContentController {
       const { title, hint, deadline } = req.body;
 
       if (!title?.trim()) {
-        res
-          .status(400)
-          .json({ success: false, message: "Assignment title should not be empty" });
+        res.status(400).json({
+          success: false,
+          message: "Assignment title should not be empty",
+        });
         return;
       }
 
@@ -272,7 +387,9 @@ class chapterContentController {
 
       const item = (chapterDoc.chapterAssignment as any)?.id(itemId);
       if (!item) {
-        res.status(404).json({ success: false, message: "Assignment not found" });
+        res
+          .status(404)
+          .json({ success: false, message: "Assignment not found" });
         return;
       }
 

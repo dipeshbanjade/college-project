@@ -15,13 +15,16 @@ export interface IUser extends Document {
   isDeleted: boolean;
   createdAt: Date;
   updatedAt: Date;
-  catId: String;
-  subcatId: String;
+  catId: Types.ObjectId;
+  subcatId: Types.ObjectId;
   resetPasswordToken?: string;
   resetPasswordExpire?: Date;
   getJwtToken(): string;
   comparePassword(enteredPassword: string): Promise<boolean>;
-  subsubCatId?: string;
+  subsubCatId?: Types.ObjectId[];
+  isApproved: boolean;
+  deviceId?: string;
+  registrationIp?: string;
 }
 
 export interface ICategory extends Document {
@@ -63,6 +66,7 @@ export interface ISubSubCategory extends Document {
   categoryId: string;
   subCategoryId: string;
   subSubCategoryId: string;
+  subjectId: string;
   thumbnail: {
     public_id: string;
     url: string;
@@ -147,4 +151,19 @@ export interface ITeacherSubject extends Document {
   updatedAt: Date;
   userId: Types.ObjectId;
   isActive: boolean;
+  teachingLevelSubject: {
+    subcategoryId: Types.ObjectId;
+    subjectId: Types.ObjectId;
+  }[];
 }
+
+export interface ISubject extends Document {
+  subjectName?: string;
+  isDelete?: boolean;
+  isActive?: boolean;
+  createdBy?: string;
+}
+
+// Exam feature interfaces (templates, papers, header fields) live in
+// their own file — see src/TInterface/exam.ts — kept out of this shared
+// file so the whole feature stays easy to find/troubleshoot in one place.

@@ -6,8 +6,12 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.12.2",
     "mongoose": "^9.6.2",
+    "multer": "^2.3.0",
     "nodemailer": "^8.0.8",
+    "pdf-parse": "^2.4.5",
+    "tesseract.js": "^7.0.0",
     "validator": "^13.15.35"
   },
   "scripts": {
@@ -19,6 +23,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.2.0",
     "@types/node": "^25.9.1",
     "@types/validator": "^13.15.10",
     "nodemon": "^3.1.14",

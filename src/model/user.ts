@@ -64,8 +64,9 @@ const userSchema = new Schema<IUser>(
       ref: "SubCategory",
     },
     subsubCatId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: [mongoose.Schema.Types.ObjectId],
       ref: "SubSubCategory",
+      default: [],
     },
 
     isActive: {
@@ -76,6 +77,24 @@ const userSchema = new Schema<IUser>(
     isDeleted: {
       type: Boolean,
       default: false,
+    },
+
+    // Self-registered learners start unapproved and get a 24h grace
+    // login window (see loginuser) until a superadmin approves them.
+    // Admin-created accounts (createUserFromAdmin) are approved outright.
+    isApproved: {
+      type: Boolean,
+      default: false,
+    },
+
+    // Best-effort duplicate-registration guard: a random ID the browser
+    // generates and persists in localStorage, sent at registration time.
+    deviceId: {
+      type: String,
+    },
+
+    registrationIp: {
+      type: String,
     },
 
     resetPasswordToken: String,

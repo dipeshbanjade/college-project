@@ -4,7 +4,50 @@ import teacherController from "../../controller/teacherController";
 import isAuthenticated, { authorize } from "../../middleware/auth";
 import subjectTopicController from "../../controller/admin/teacher/subjectTopicController";
 import chapterContentController from "../../controller/admin/teacher/chapterContentController";
+import ocrReaderController from "../../controller/ocrReaderController";
+import multer from "multer";
+
+const ocrUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ];
+    callback(
+      null,
+      file.mimetype.startsWith("image/") || allowed.includes(file.mimetype),
+    );
+  },
+});
+
+const bookUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    callback(
+      null,
+      file.mimetype === "application/pdf" || file.mimetype.startsWith("image/"),
+    );
+  },
+});
+
+router.post(
+  "/ocr/read",
+  isAuthenticated,
+  authorize("teacher"),
+  ocrUpload.single("file"),
+  ocrReaderController.read,
+);
 router.get("/menu-list", isAuthenticated, teacherController.getTeacherMenu);
+router.get(
+  "/learner-list",
+  isAuthenticated,
+  authorize("teacher", "sup"),
+  teacherController.getAllAssignLearner,
+);
 
 router.post(
   "/chapter-list",
@@ -64,6 +107,13 @@ router.post(
   "/chapter/:chapterId/pdf",
   isAuthenticated,
   chapterContentController.addPdf,
+);
+router.post(
+  "/chapter/:chapterId/pdf/upload",
+  isAuthenticated,
+  authorize("teacher"),
+  bookUpload.single("file"),
+  chapterContentController.uploadPdf,
 );
 
 router.patch(

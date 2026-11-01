@@ -69,7 +69,7 @@ interface UserPayload {
   loginStep?: number;
   catId?: string;
   subcatId?: string;
-  subsubCatId?: string;
+  subsubCatId?: string[];
 }
 
 // Extend Express Request
@@ -128,7 +128,7 @@ const isAuthenticated = async (
       loginStep: user.loginStep as number,
       catId: user.catId?.toString(),
       subcatId: user.subcatId?.toString(),
-      subsubCatId: user.subsubCatId?.toString(),
+      subsubCatId: user.subsubCatId?.map((id) => id.toString()) ?? [],
     };
 
     next();

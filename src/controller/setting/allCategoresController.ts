@@ -116,7 +116,7 @@ class allCategoriesController {
       const updatedCategory = await Category.findByIdAndUpdate(
         id,
         { ...(name && { name }), ...(description && { description }) },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
       if (!updatedCategory) {
         res.status(404).json({
@@ -144,7 +144,7 @@ class allCategoriesController {
       const deletedCategory = await Category.findByIdAndUpdate(
         id,
         { isDeleted: true, isActive: false },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (!deletedCategory) {
         res.status(404).json({
@@ -175,9 +175,13 @@ class allCategoriesController {
       const limit = parseInt(req.query.limit as string) || 10;
       const skip = (page - 1) * limit;
       const searchQuery = req.query.search as string;
+      const categoryId = req.query.categoryId as string | undefined;
       const filter: any = { isDeleted: { $ne: true } };
       if (searchQuery) {
         filter.name = { $regex: searchQuery, $options: "i" };
+      }
+      if (categoryId) {
+        filter.categoryId = categoryId;
       }
 
       const total = await subCategories.countDocuments(filter);
@@ -275,7 +279,7 @@ class allCategoriesController {
           ...(description && { description }),
           ...(categoryId && { categoryId }),
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
       if (!updatedSubCategory) {
         res.status(404).json({
@@ -303,7 +307,7 @@ class allCategoriesController {
       const deletedSubCategory = await subCategories.findByIdAndUpdate(
         id,
         { isDeleted: true, isActive: false },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (!deletedSubCategory) {
         res.status(404).json({
@@ -326,21 +330,31 @@ class allCategoriesController {
 
   async saveSubSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { name, description, categoryId, subCategoryId } = req.body;
+      const { name, description, categoryId, subCategoryId, subjectId } =
+        req.body;
       const createdBy = (req as any).user.id;
-      if (!name || !description || !categoryId || !subCategoryId) {
+      if (
+        !name ||
+        !description ||
+        !categoryId ||
+        !subCategoryId ||
+        !subjectId
+      ) {
         res.status(400).json({
           success: false,
           message:
-            "Name, description, categoryId and subCategoryId are required",
+            "Name, description, categoryId and subCategoryId, subject Id  are required",
         });
         return;
       }
-      const existingSubSubCategory = await subsubCategories.findOne({ name });
+      const existingSubSubCategory = await subsubCategories.findOne({
+        subCategoryId: subCategoryId,
+        subjectId: subjectId,
+      });
       if (existingSubSubCategory) {
         res.status(400).json({
           success: false,
-          message: "SubSubCategory with this name already exists",
+          message: "Subject already exists",
         });
         return;
       }
@@ -350,6 +364,7 @@ class allCategoriesController {
         createdBy,
         categoryId,
         subCategoryId,
+        subjectId,
       });
       await saveSubSubCategory.save();
       res.status(201).json({
@@ -368,18 +383,37 @@ class allCategoriesController {
   async editSubSubCategory(req: Request, res: Response): Promise<void> {
     try {
       const { id } = req.params;
-      const { name, description, categoryId, subCategoryId } = req.body;
-      if (!name && !description && !categoryId && !subCategoryId) {
+      const { name, description, categoryId, subCategoryId, subjectId } =
+        req.body;
+      if (
+        !name &&
+        !description &&
+        !categoryId &&
+        !subCategoryId &&
+        !subjectId
+      ) {
         res.status(400).json({
           success: false,
           message: "Name, description, categoryId or subCategoryId is required",
         });
         return;
       }
+      const current = await subsubCategories.findById(id);
+      if (!current) {
+        res.status(404).json({
+          success: false,
+          message: "SubSubCategory not found",
+        });
+        return;
+      }
+
       if (name) {
         const existingSubSubCategory = await subsubCategories.findOne({
-          name,
           _id: { $ne: id },
+          name,
+          subCategoryId: subCategoryId ?? current.subCategoryId,
+          subjectId: subjectId ?? current.subjectId,
+          isDeleted: false,
         });
         if (existingSubSubCategory) {
           res.status(400).json({
@@ -396,8 +430,9 @@ class allCategoriesController {
           ...(description && { description }),
           ...(categoryId && { categoryId }),
           ...(subCategoryId && { subCategoryId }),
+          ...(subjectId && { subjectId }),
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
       if (!updatedSubSubCategory) {
         res.status(404).json({
@@ -425,7 +460,7 @@ class allCategoriesController {
       const deletedSubSubCategory = await subsubCategories.findByIdAndUpdate(
         id,
         { isDeleted: true, isActive: false },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (!deletedSubSubCategory) {
         res.status(404).json({
@@ -460,7 +495,7 @@ class allCategoriesController {
       }
 
       const assignDoc = await userCurrentAssign
-        .findOne({ userId: teacherId, currentActive: true })
+        .findOne({ userId: teacherId, currentActive: { $ne: false } })
         .select("assignMenu");
 
       res.status(200).json({
@@ -485,10 +520,18 @@ class allCategoriesController {
       const limit = parseInt(req?.query?.limit as string) || 20;
       const skip = (page - 1) * limit;
       const searchQuery = req?.query?.search as string;
+      const subCategoryId = req?.query?.subCategoryId as string | undefined;
+      const categoryId = req?.query?.categoryId as string | undefined;
 
       const filter: any = { isDeleted: { $ne: true } };
       if (searchQuery) {
         filter.name = { $regex: searchQuery, $options: "i" };
+      }
+      if (subCategoryId) {
+        filter.subCategoryId = subCategoryId;
+      }
+      if (categoryId) {
+        filter.categoryId = categoryId;
       }
 
       const total = await subsubCategories.countDocuments(filter);
