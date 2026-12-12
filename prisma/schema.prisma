@@ -1,0 +1,712 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ---------------------------------------------------------------------------
+// Identity / category hierarchy
+// ---------------------------------------------------------------------------
+
+model User {
+  id                   Int       @id @default(autoincrement())
+  fullname             String    @db.VarChar(50)
+  username             String    @unique @db.VarChar(255)
+  password             String
+  phoneNo              String?   @db.VarChar(13)
+  userRole             String    @default("user") @db.VarChar(20)
+  loginStep            Int       @default(1)
+  isActive             Boolean   @default(true)
+  isDeleted            Boolean   @default(false)
+  isApproved           Boolean   @default(false)
+  deviceId             String?
+  registrationIp       String?
+  resetPasswordToken   String?
+  resetPasswordExpire  DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  catId    Int?
+  category Category? @relation(fields: [catId], references: [id])
+
+  subcatId    Int?
+  subCategory SubCategory? @relation("UserSubCategory", fields: [subcatId], references: [id])
+
+  profilePics        UserProfilePic[]
+  subSubCategories   UserSubSubCategory[]
+  subjectAccessLogs  SubjectAccessLog[]
+
+  createdSubCategories    SubCategory[]    @relation("SubCategoryCreator")
+  createdSubSubCategories SubSubCategory[] @relation("SubSubCategoryCreator")
+  createdChapters         Chapter[]        @relation("ChapterCreator")
+  teacherSubjects         TeacherSubject[]
+  teacherAssignments      TeacherAssignment[]
+  notices                 Notice[]         @relation("NoticeCreator")
+  examTemplates           ExamTemplate[]   @relation("ExamTemplateCreator")
+  examPapers              ExamPaper[]      @relation("ExamPaperCreator")
+  companyProfileUpdates   CompanyProfile[] @relation("CompanyProfileUpdater")
+  assignmentSubmissions   AssignmentSubmission[]
+  liveClasses             LiveClass[]      @relation("LiveClassTeacher")
+
+  @@map("users")
+}
+
+model UserProfilePic {
+  id       Int     @id @default(autoincrement())
+  userId   Int
+  publicId String?
+  url      String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profile_pics")
+}
+
+model UserSubSubCategory {
+  id               Int @id @default(autoincrement())
+  userId           Int
+  subSubCategoryId Int
+
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subSubCategory  SubSubCategory @relation(fields: [subSubCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, subSubCategoryId])
+  @@map("user_subsubcategories")
+}
+
+model Category {
+  id                Int      @id @default(autoincrement())
+  name              String   @unique
+  description       String?  @db.Text
+  createdBy         String?
+  thumbnailPublicId String?
+  thumbnailUrl      String?
+  isActive          Boolean  @default(true)
+  isDeleted         Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users                 User[]
+  subCategories         SubCategory[]
+  subSubCategories      SubSubCategory[]
+  chapters              Chapter[]
+  teacherSubjects       TeacherSubject[]
+  examPapers            ExamPaper[]
+  assignMenuCategories  AssignMenuCategory[]
+  liveClasses           LiveClass[]
+
+  @@map("categories")
+}
+
+model SubCategory {
+  id                Int      @id @default(autoincrement())
+  name              String   @unique
+  description       String?  @db.Text
+  thumbnailPublicId String?
+  thumbnailUrl      String?
+  isActive          Boolean  @default(true)
+  isDeleted         Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  createdBy Int
+  creator   User @relation("SubCategoryCreator", fields: [createdBy], references: [id])
+
+  categoryId Int?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  users             User[]            @relation("UserSubCategory")
+  subSubCategories  SubSubCategory[]
+  chapters          Chapter[]
+  notices           Notice[]
+  examPapers        ExamPaper[]
+  teacherLevels     TeacherSubjectLevel[]
+  assignMenuGrades  AssignMenuGrade[]
+  liveClasses       LiveClass[]
+
+  @@index([categoryId])
+  @@map("subcategories")
+}
+
+model Subject {
+  id          Int      @id @default(autoincrement())
+  subjectName String   @unique
+  createdBy   String?
+  isActive    Boolean  @default(true)
+  isDeleted   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subSubCategories SubSubCategory[]
+  teacherLevels    TeacherSubjectLevel[]
+
+  @@map("subjects")
+}
+
+model SubSubCategory {
+  id                Int      @id @default(autoincrement())
+  name              String?
+  description       String?  @db.Text
+  thumbnailPublicId String?
+  thumbnailUrl      String?
+  isActive          Boolean  @default(true)
+  isDeleted         Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  googleMeetEnabled Boolean  @default(false)
+
+  subjectId Int
+  subject   Subject @relation(fields: [subjectId], references: [id])
+
+  createdBy Int
+  creator   User @relation("SubSubCategoryCreator", fields: [createdBy], references: [id])
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  subCategoryId Int
+  subCategory   SubCategory @relation(fields: [subCategoryId], references: [id])
+
+  userLinks            UserSubSubCategory[]
+  chapters             Chapter[]
+  examPapers           ExamPaper[]
+  assignMenuSubjects   AssignMenuSubject[]
+  liveClasses          LiveClass[]
+  accessLogs           SubjectAccessLog[]
+
+  @@index([subCategoryId])
+  @@index([categoryId])
+  @@map("subsubcategories")
+}
+
+// One row per time a learner opens/switches into a subject (SubSubCategory)
+// on the dashboard — backs the superadmin "most browsed" report.
+model SubjectAccessLog {
+  id               Int      @id @default(autoincrement())
+  userId           Int
+  subSubCategoryId Int
+  createdAt        DateTime @default(now())
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subSubCategory SubSubCategory @relation(fields: [subSubCategoryId], references: [id], onDelete: Cascade)
+
+  @@index([subSubCategoryId])
+  @@index([userId])
+  @@map("subject_access_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Chapter content
+// ---------------------------------------------------------------------------
+
+model Chapter {
+  id               Int      @id @default(autoincrement())
+  chapterTitle     String
+  chapterDesc      String?  @db.Text
+  chapterThumbnail String?
+  orderColumn      Int?
+  isActive         Boolean  @default(true)
+  isDeleted        Boolean  @default(false)
+  isEnable         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  createdBy Int
+  creator   User @relation("ChapterCreator", fields: [createdBy], references: [id])
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  subCategoryId Int
+  subCategory   SubCategory @relation(fields: [subCategoryId], references: [id])
+
+  subSubCategoryId Int?
+  subSubCategory   SubSubCategory? @relation(fields: [subSubCategoryId], references: [id])
+
+  contents          ChapterContent[]
+  pdfs              ChapterPdf[]
+  videos            ChapterVideo[]
+  assignments       ChapterAssignment[]
+  practices         ChapterPractice[]
+  importantQuestions ChapterImportantQuestion[]
+  submissions       AssignmentSubmission[]
+
+  @@index([subSubCategoryId])
+  @@index([createdBy])
+  @@map("chapters")
+}
+
+model ChapterContent {
+  id        Int      @id @default(autoincrement())
+  chapterId Int
+  title     String
+  content   String?  @db.LongText
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@map("chapter_contents")
+}
+
+model ChapterPdf {
+  id           Int      @id @default(autoincrement())
+  chapterId    Int
+  title        String?
+  filePublicId String?
+  fileUrl      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@map("chapter_pdfs")
+}
+
+model ChapterVideo {
+  id                Int      @id @default(autoincrement())
+  chapterId         Int
+  title             String?
+  videoLinkPublicId String?
+  videoLinkUrl      String?  @db.Text
+  order             Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@map("chapter_videos")
+}
+
+model ChapterAssignment {
+  id        Int      @id @default(autoincrement())
+  chapterId Int
+  title     String?
+  hint      String?  @db.Text
+  deadline  DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chapter     Chapter                @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  submissions AssignmentSubmission[]
+
+  @@map("chapter_assignments")
+}
+
+model ChapterImportantQuestion {
+  id        Int      @id @default(autoincrement())
+  chapterId Int
+  question  String?  @db.Text
+  answer    String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@map("chapter_important_questions")
+}
+
+model ChapterPractice {
+  id        Int      @id @default(autoincrement())
+  chapterId Int
+  question  String?  @db.Text
+  answer    String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  options ChapterPracticeOption[]
+
+  examPaperQuestionSources ExamPaperQuestion[]
+
+  @@map("chapter_practices")
+}
+
+model ChapterPracticeOption {
+  id         Int    @id @default(autoincrement())
+  practiceId Int
+  optionText String @db.Text
+  order      Int
+
+  practice ChapterPractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@map("chapter_practice_options")
+}
+
+// ---------------------------------------------------------------------------
+// Teacher assignment tree
+// ---------------------------------------------------------------------------
+
+model TeacherSubject {
+  id        Int      @id @default(autoincrement())
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId Int?
+  user   User? @relation(fields: [userId], references: [id])
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  teachingLevelSubjects TeacherSubjectLevel[]
+
+  @@map("teacher_subjects")
+}
+
+model TeacherSubjectLevel {
+  id               Int  @id @default(autoincrement())
+  teacherSubjectId Int
+  subCategoryId    Int?
+  subjectId        Int?
+
+  teacherSubject TeacherSubject @relation(fields: [teacherSubjectId], references: [id], onDelete: Cascade)
+  subCategory    SubCategory?   @relation(fields: [subCategoryId], references: [id])
+  subject        Subject?       @relation(fields: [subjectId], references: [id])
+
+  @@map("teacher_subject_levels")
+}
+
+model TeacherAssignment {
+  id            Int      @id @default(autoincrement())
+  currentActive Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  categories AssignMenuCategory[]
+
+  @@unique([userId])
+  @@map("teacher_assignments")
+}
+
+model AssignMenuCategory {
+  id           Int     @id @default(autoincrement())
+  categoryName String
+  isActive     Boolean @default(true)
+
+  teacherAssignmentId Int
+  teacherAssignment   TeacherAssignment @relation(fields: [teacherAssignmentId], references: [id], onDelete: Cascade)
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  grades AssignMenuGrade[]
+
+  @@unique([teacherAssignmentId, categoryId])
+  @@map("assign_menu_categories")
+}
+
+model AssignMenuGrade {
+  id         Int     @id @default(autoincrement())
+  subCatName String
+  isActive   Boolean @default(true)
+
+  assignMenuCategoryId Int
+  assignMenuCategory   AssignMenuCategory @relation(fields: [assignMenuCategoryId], references: [id], onDelete: Cascade)
+
+  subCatId Int
+  subCategory SubCategory @relation(fields: [subCatId], references: [id])
+
+  subjects AssignMenuSubject[]
+
+  @@unique([assignMenuCategoryId, subCatId])
+  @@map("assign_menu_grades")
+}
+
+model AssignMenuSubject {
+  id            Int     @id @default(autoincrement())
+  subsubcatName String
+  isActive      Boolean @default(true)
+
+  assignMenuGradeId Int
+  assignMenuGrade   AssignMenuGrade @relation(fields: [assignMenuGradeId], references: [id], onDelete: Cascade)
+
+  subsubCatId    Int
+  subSubCategory SubSubCategory @relation(fields: [subsubCatId], references: [id])
+
+  @@unique([assignMenuGradeId, subsubCatId])
+  @@map("assign_menu_subjects")
+}
+
+// ---------------------------------------------------------------------------
+// Exam builder
+// ---------------------------------------------------------------------------
+
+model ExamTemplate {
+  id        Int      @id @default(autoincrement())
+  name      String
+  isDeleted Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  createdBy Int
+  creator   User @relation("ExamTemplateCreator", fields: [createdBy], references: [id])
+
+  fields   ExamTemplateField[]
+  sections ExamTemplateSection[]
+  papers   ExamPaper[]
+
+  @@map("exam_templates")
+}
+
+model ExamTemplateField {
+  id         Int    @id @default(autoincrement())
+  templateId Int
+  fieldId    String
+  type       String
+  label      String  @default("")
+  value      String? @db.Text
+  x          Int     @default(0)
+  y          Int     @default(0)
+  width      Int     @default(20)
+  height     Int     @default(8)
+  fontSize   Int     @default(16)
+  textAlign  String  @default("center")
+
+  template ExamTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@map("exam_template_fields")
+}
+
+model ExamTemplateSection {
+  id                Int    @id @default(autoincrement())
+  templateId        Int
+  sectionId         String
+  title             String
+  numQuestions      Int
+  marksPerQuestion  Int
+
+  template ExamTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@map("exam_template_sections")
+}
+
+model ExamPaper {
+  id        Int      @id @default(autoincrement())
+  title     String
+  status    String   @default("draft")
+  isDeleted Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  subCategoryId Int
+  subCategory   SubCategory @relation(fields: [subCategoryId], references: [id])
+
+  subSubCategoryId Int
+  subSubCategory   SubSubCategory @relation(fields: [subSubCategoryId], references: [id])
+
+  templateId Int
+  template   ExamTemplate @relation(fields: [templateId], references: [id])
+
+  createdBy Int
+  creator   User @relation("ExamPaperCreator", fields: [createdBy], references: [id])
+
+  headerFields ExamPaperHeaderField[]
+  sections     ExamPaperSection[]
+
+  @@map("exam_papers")
+}
+
+model ExamPaperHeaderField {
+  id        Int    @id @default(autoincrement())
+  paperId   Int
+  fieldId   String
+  type      String
+  label     String  @default("")
+  value     String? @db.Text
+  x         Int     @default(0)
+  y         Int     @default(0)
+  width     Int     @default(20)
+  height    Int     @default(8)
+  fontSize  Int     @default(16)
+  textAlign String  @default("center")
+
+  paper ExamPaper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+
+  @@map("exam_paper_header_fields")
+}
+
+model ExamPaperSection {
+  id               Int    @id @default(autoincrement())
+  paperId          Int
+  sectionId        String
+  title            String
+  numQuestions     Int
+  marksPerQuestion Int
+
+  paper     ExamPaper           @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  questions ExamPaperQuestion[]
+
+  @@map("exam_paper_sections")
+}
+
+model ExamPaperQuestion {
+  id         Int     @id @default(autoincrement())
+  sectionId  Int
+  questionId String
+  text       String? @db.Text
+  answer     String? @db.Text
+
+  section ExamPaperSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  sourceQuestionId Int?
+  sourceQuestion   ChapterPractice? @relation(fields: [sourceQuestionId], references: [id], onDelete: SetNull)
+
+  options ExamPaperQuestionOption[]
+
+  @@map("exam_paper_questions")
+}
+
+model ExamPaperQuestionOption {
+  id         Int    @id @default(autoincrement())
+  questionId Int
+  optionText String @db.Text
+  order      Int
+
+  question ExamPaperQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@map("exam_paper_question_options")
+}
+
+// ---------------------------------------------------------------------------
+// Notices / company profile / assignment submissions
+// ---------------------------------------------------------------------------
+
+model Notice {
+  id          Int       @id @default(autoincrement())
+  title       String    @db.VarChar(150)
+  description String    @db.VarChar(5000)
+  image       String?
+  video       String?
+  tag         String
+  startDate   DateTime?
+  endDate     DateTime?
+  authorName  String
+  authorRole  String
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  gradeId Int?
+  grade   SubCategory? @relation(fields: [gradeId], references: [id])
+
+  createdBy Int
+  creator   User @relation("NoticeCreator", fields: [createdBy], references: [id])
+
+  @@index([isActive, tag, gradeId, createdAt])
+  @@map("notices")
+}
+
+model CompanyProfile {
+  id                   Int      @id @default(autoincrement())
+  logo                 String   @db.LongText @default("")
+  schoolName           String   @default("")
+  tagline              String   @default("")
+  establishedDate      DateTime?
+  registrationNumber   String   @default("")
+  email                String   @default("")
+  phoneNumber          String   @default("")
+  landlineNumber       String   @default("")
+  website              String   @default("")
+  address              String   @default("")
+  city                 String   @default("")
+  state                String   @default("")
+  country              String   @default("")
+  postalCode           String   @default("")
+  gmailAddress         String   @default("")
+  gmailAppPassword     String   @default("")
+  llmProvider          String   @default("")
+  llmApiKey            String   @default("")
+  googleMeetConnected  Boolean  @default(false)
+  googleAccountEmail   String   @default("")
+  googleRefreshToken   String   @db.Text @default("")
+  googleTokenExpiry    DateTime?
+  termsAndConditions   String   @db.LongText @default("")
+  privacyPolicy        String   @db.LongText @default("")
+  guidance             String   @db.LongText @default("")
+  allowLearnerRegistration Boolean @default(true)
+  restrictDeviceRegistration Boolean @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  updatedBy Int?
+  updater   User? @relation("CompanyProfileUpdater", fields: [updatedBy], references: [id])
+
+  additionalSettings CompanyProfileSetting[]
+
+  @@map("company_profiles")
+}
+
+model CompanyProfileSetting {
+  id               Int     @id @default(autoincrement())
+  companyProfileId Int
+  settingKey       String?
+  settingValue     String? @db.Text
+  order            Int
+
+  companyProfile CompanyProfile @relation(fields: [companyProfileId], references: [id], onDelete: Cascade)
+
+  @@map("company_profile_settings")
+}
+
+model AssignmentSubmission {
+  id          Int      @id @default(autoincrement())
+  answerText  String   @db.Text
+  submittedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  chapterId Int
+  chapter   Chapter @relation(fields: [chapterId], references: [id])
+
+  assignmentId Int
+  assignment   ChapterAssignment @relation(fields: [assignmentId], references: [id])
+
+  @@unique([userId, assignmentId])
+  @@map("assignment_submissions")
+}
+
+// ---------------------------------------------------------------------------
+// Live classes (Google Meet)
+// ---------------------------------------------------------------------------
+
+model LiveClass {
+  id            Int       @id @default(autoincrement())
+  title         String
+  description   String?   @db.Text
+  startTime     DateTime
+  endTime       DateTime
+  meetLink      String?   @db.Text
+  googleEventId String?
+  status        String    @default("scheduled")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  teacherId Int
+  teacher   User @relation("LiveClassTeacher", fields: [teacherId], references: [id])
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  subCategoryId Int
+  subCategory   SubCategory @relation(fields: [subCategoryId], references: [id])
+
+  subSubCategoryId Int
+  subSubCategory   SubSubCategory @relation(fields: [subSubCategoryId], references: [id])
+
+  @@index([categoryId, subCategoryId, subSubCategoryId, status])
+  @@index([teacherId])
+  @@map("live_classes")
+}

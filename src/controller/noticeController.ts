@@ -1,28 +1,25 @@
 import { NextFunction, Request, Response } from "express";
-import { Types } from "mongoose";
-import Notice from "../model/notice";
+import prisma from "../db/prismaClient";
 
 class NoticeController {
   async listForLearner(req: Request, res: Response, next: NextFunction) {
     try {
       const now = new Date();
-      const notices = await Notice.find({
-        isActive: true,
-        $and: [
-          {
-            $or: [
-              { startDate: { $exists: false } },
-              { startDate: { $lte: now } },
-            ],
-          },
-          {
-            $or: [{ endDate: { $exists: false } }, { endDate: { $gte: now } }],
-          },
-        ],
-        $or: [{ tag: "all" }, { tag: "grade", gradeId: req.user?.subcatId }],
-      })
-        .populate("gradeId", "name")
-        .sort({ createdAt: -1 });
+      const notices = await prisma.notice.findMany({
+        where: {
+          isActive: true,
+          AND: [
+            { OR: [{ startDate: null }, { startDate: { lte: now } }] },
+            { OR: [{ endDate: null }, { endDate: { gte: now } }] },
+          ],
+          OR: [
+            { tag: "all" },
+            { tag: "grade", gradeId: req.user?.subcatId ?? undefined },
+          ],
+        },
+        include: { grade: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      });
       res.status(200).json({ success: true, data: notices });
     } catch (error) {
       next(error);
@@ -31,13 +28,15 @@ class NoticeController {
 
   async listForManager(req: Request, res: Response, next: NextFunction) {
     try {
-      const filter =
+      const where =
         req.user?.userRole === "teacher"
           ? { createdBy: req.user.id, isActive: true }
           : { isActive: true };
-      const notices = await Notice.find(filter)
-        .populate("gradeId", "name")
-        .sort({ createdAt: -1 });
+      const notices = await prisma.notice.findMany({
+        where,
+        include: { grade: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      });
       res.status(200).json({ success: true, data: notices });
     } catch (error) {
       next(error);
@@ -67,7 +66,10 @@ class NoticeController {
         });
         return;
       }
-      if (tag === "grade" && (!gradeId || !Types.ObjectId.isValid(gradeId))) {
+      if (
+        tag === "grade" &&
+        (!gradeId || !Number.isInteger(Number(gradeId)))
+      ) {
         res.status(400).json({
           success: false,
           message: "A valid grade is required for a grade notice",
@@ -82,27 +84,27 @@ class NoticeController {
         return;
       }
       if (startDate && endDate && new Date(endDate) < new Date(startDate)) {
-        res
-          .status(400)
-          .json({
-            success: false,
-            message: "End date must be after start date",
-          });
+        res.status(400).json({
+          success: false,
+          message: "End date must be after start date",
+        });
         return;
       }
       const authorRole = req.user?.userRole === "sup" ? "sup" : "teacher";
-      const notice = await Notice.create({
-        title: title.trim(),
-        description: description.trim(),
-        image,
-        video,
-        tag,
-        gradeId: tag === "grade" ? gradeId : undefined,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        createdBy: req.user?.id,
-        authorName: req.user?.fullname,
-        authorRole,
+      const notice = await prisma.notice.create({
+        data: {
+          title: title.trim(),
+          description: description.trim(),
+          image,
+          video,
+          tag,
+          gradeId: tag === "grade" ? Number(gradeId) : undefined,
+          startDate: startDate ? new Date(startDate) : undefined,
+          endDate: endDate ? new Date(endDate) : undefined,
+          createdBy: req.user!.id,
+          authorName: req.user!.fullname,
+          authorRole,
+        },
       });
       res.status(201).json({ success: true, data: notice });
     } catch (error) {
@@ -112,10 +114,15 @@ class NoticeController {
 
   async update(req: Request, res: Response, next: NextFunction) {
     try {
-      const filter =
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid notice id" });
+        return;
+      }
+      const baseWhere =
         req.user?.userRole === "teacher"
-          ? { _id: req.params.id, createdBy: req.user.id }
-          : { _id: req.params.id };
+          ? { id, createdBy: req.user.id }
+          : { id };
       const {
         title,
         description,
@@ -133,7 +140,10 @@ class NoticeController {
         });
         return;
       }
-      if (tag === "grade" && (!gradeId || !Types.ObjectId.isValid(gradeId))) {
+      if (
+        tag === "grade" &&
+        (!gradeId || !Number.isInteger(Number(gradeId)))
+      ) {
         res.status(400).json({
           success: false,
           message: "A valid grade is required for a grade notice",
@@ -141,32 +151,33 @@ class NoticeController {
         return;
       }
       if (startDate && endDate && new Date(endDate) < new Date(startDate)) {
-        res
-          .status(400)
-          .json({
-            success: false,
-            message: "End date must be after start date",
-          });
+        res.status(400).json({
+          success: false,
+          message: "End date must be after start date",
+        });
         return;
       }
-      const notice = await Notice.findOneAndUpdate(
-        filter,
-        {
+
+      const existing = await prisma.notice.findFirst({ where: baseWhere });
+      if (!existing) {
+        res.status(404).json({ success: false, message: "Notice not found" });
+        return;
+      }
+
+      const notice = await prisma.notice.update({
+        where: { id },
+        data: {
           title,
           description,
           image,
           video,
           tag,
-          gradeId: tag === "grade" ? gradeId : undefined,
-          startDate: startDate || undefined,
-          endDate: endDate || undefined,
+          gradeId: tag === "grade" ? Number(gradeId) : undefined,
+          startDate: startDate ? new Date(startDate) : undefined,
+          endDate: endDate ? new Date(endDate) : undefined,
         },
-        { new: true, runValidators: true },
-      ).populate("gradeId", "name");
-      if (!notice) {
-        res.status(404).json({ success: false, message: "Notice not found" });
-        return;
-      }
+        include: { grade: { select: { name: true } } },
+      });
       res.status(200).json({ success: true, data: notice });
     } catch (error) {
       next(error);
@@ -175,19 +186,23 @@ class NoticeController {
 
   async remove(req: Request, res: Response, next: NextFunction) {
     try {
-      const filter =
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid notice id" });
+        return;
+      }
+      const baseWhere =
         req.user?.userRole === "teacher"
-          ? { _id: req.params.id, createdBy: req.user.id }
-          : { _id: req.params.id };
-      const notice = await Notice.findOneAndUpdate(
-        filter,
-        { isActive: false },
-        { new: true },
-      );
-      if (!notice) {
+          ? { id, createdBy: req.user.id }
+          : { id };
+
+      const existing = await prisma.notice.findFirst({ where: baseWhere });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Notice not found" });
         return;
       }
+
+      await prisma.notice.update({ where: { id }, data: { isActive: false } });
       res
         .status(200)
         .json({ success: true, message: "Notice deleted successfully" });

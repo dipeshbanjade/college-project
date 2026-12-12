@@ -1,57 +1,11 @@
-// import { Request, Response, NextFunction } from "express";
-// import jwt from "jsonwebtoken";
-// import User from "../model/user";
-// const isAuthenticated = async (
-//   req: Request,
-//   res: Response,
-//   next: NextFunction,
-// ) => {
-//   try {
-//     const token =
-//       req.cookies?.token || req.headers.authorization?.split(" ")[1];
-//     if (!token) {
-//       return res.status(401).json({
-//         success: false,
-//         message: "Unauthorized: No token provided",
-//       });
-//     }
-//     const decoded = jwt.verify(token, process.env.JWT_SECRET as string);
-//     const user = await User.findById((decoded as any).id);
-//     if (!user) {
-//       return res.status(401).json({
-//         success: false,
-//         message: "Unauthorized: User not found",
-//       });
-//     }
-
-//     (req as any).user = {
-//       id: user._id,
-//       fullname: user.fullname,
-//       username: user.username,
-//       userlevel: user.userlevel,
-//       phoneNo: user.phoneNo,
-//       profilePic: user.profilePic,
-//     };
-
-//     next();
-//   } catch (error) {
-//     return res.status(401).json({
-//       success: false,
-//       message: "Unauthorized: Invalid token",
-//     });
-//   }
-// };
-
-// export default isAuthenticated;
-
 // middleware/auth.ts
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import User from "../model/user";
+import prisma from "../db/prismaClient";
 
 // Define the decoded token type
 interface DecodedToken {
-  id: string;
+  id: number;
   userRole?: string;
   iat: number;
   exp: number;
@@ -59,17 +13,17 @@ interface DecodedToken {
 
 // Define user type
 interface UserPayload {
-  id: string;
+  id: number;
   fullname: string;
   username: string;
   userRole: string;
-  phoneNo?: string;
-  profilePic?: any[];
-  _id?: string;
+  phoneNo?: string | null;
+  profilePic?: { public_id: string | null; url: string | null }[];
+  _id?: number;
   loginStep?: number;
-  catId?: string;
-  subcatId?: string;
-  subsubCatId?: string[];
+  catId?: number | null;
+  subcatId?: number | null;
+  subsubCatId?: number[];
 }
 
 // Extend Express Request
@@ -105,9 +59,10 @@ const isAuthenticated = async (
     ) as DecodedToken;
 
     // Find user
-    const user = await User.findById(decoded.id).select(
-      "-password -resetPasswordToken -resetPasswordExpire",
-    );
+    const user = await prisma.user.findUnique({
+      where: { id: Number(decoded.id) },
+      include: { profilePics: true, subSubCategories: true },
+    });
 
     if (!user) {
       return res.status(401).json({
@@ -118,17 +73,20 @@ const isAuthenticated = async (
 
     // Set user in request
     req.user = {
-      id: user._id.toString(),
-      _id: user._id.toString(),
+      id: user.id,
+      _id: user.id,
       fullname: user.fullname,
       username: user.username,
       userRole: user.userRole || "user",
       phoneNo: user.phoneNo,
-      profilePic: user.profilePic,
-      loginStep: user.loginStep as number,
-      catId: user.catId?.toString(),
-      subcatId: user.subcatId?.toString(),
-      subsubCatId: user.subsubCatId?.map((id) => id.toString()) ?? [],
+      profilePic: user.profilePics.map((p) => ({
+        public_id: p.publicId,
+        url: p.url,
+      })),
+      loginStep: user.loginStep,
+      catId: user.catId,
+      subcatId: user.subcatId,
+      subsubCatId: user.subSubCategories.map((x) => x.subSubCategoryId),
     };
 
     next();

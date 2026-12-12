@@ -1,8 +1,15 @@
 import { Request, Response, NextFunction } from "express";
-import { Types } from "mongoose";
-import examPaper from "../../model/exam/examPaper";
-import chapter from "../../model/chapter";
+import prisma from "../../db/prismaClient";
 import { findCatIdBySubSubSubCatId } from "../helper/helper";
+
+const paperInclude = {
+  headerFields: true,
+  sections: {
+    include: {
+      questions: { include: { options: { orderBy: { order: "asc" as const } } } },
+    },
+  },
+} as const;
 
 class examPaperController {
   // The "question bank" is just every practice question a teacher has
@@ -14,34 +21,36 @@ class examPaperController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const subSubCategoryId = req.params.subSubCategoryId as string;
-      if (!Types.ObjectId.isValid(subSubCategoryId)) {
+      const subSubCategoryId = Number(req.params.subSubCategoryId);
+      if (!Number.isInteger(subSubCategoryId)) {
         res.status(400).json({ success: false, message: "Invalid subject id" });
         return;
       }
 
-      const filter: Record<string, any> = {
+      const chapterWhere: Record<string, any> = {
         subSubCategoryId,
         isDeleted: false,
       };
       if (req.user?.userRole === "teacher") {
-        filter.createdBy = req.user.id;
+        chapterWhere.createdBy = req.user.id;
       }
 
-      const chapters = await chapter
-        .find(filter)
-        .select("chapterTitle chapterPractice");
+      const practices = await prisma.chapterPractice.findMany({
+        where: { chapter: chapterWhere },
+        include: {
+          chapter: { select: { id: true, chapterTitle: true } },
+          options: { orderBy: { order: "asc" } },
+        },
+      });
 
-      const questions = chapters.flatMap((doc: any) =>
-        (doc.chapterPractice ?? []).map((practice: any) => ({
-          questionId: practice._id?.toString(),
-          chapterId: doc._id.toString(),
-          chapterTitle: doc.chapterTitle,
-          question: practice.question,
-          option: practice.option ?? [],
-          answer: practice.answer,
-        })),
-      );
+      const questions = practices.map((p) => ({
+        questionId: p.id,
+        chapterId: p.chapter.id,
+        chapterTitle: p.chapter.chapterTitle,
+        question: p.question,
+        option: p.options.map((o) => o.optionText),
+        answer: p.answer,
+      }));
 
       res.status(200).json({ success: true, data: questions });
     } catch (error: any) {
@@ -66,7 +75,9 @@ class examPaperController {
         return;
       }
 
-      const subSubCategory = await findCatIdBySubSubSubCatId(subSubCategoryId);
+      const subSubCategory = await findCatIdBySubSubSubCatId(
+        Number(subSubCategoryId),
+      );
       if (!subSubCategory) {
         res.status(404).json({
           success: false,
@@ -76,15 +87,45 @@ class examPaperController {
       }
       const { categoryId, subCategoryId } = subSubCategory;
 
-      const paper = await examPaper.create({
-        title,
-        categoryId,
-        subCategoryId,
-        subSubCategoryId,
-        templateId,
-        headerFields: headerFields ?? [],
-        sections: sections ?? [],
-        createdBy: req.user?.id,
+      const paper = await prisma.examPaper.create({
+        data: {
+          title,
+          categoryId,
+          subCategoryId,
+          subSubCategoryId: Number(subSubCategoryId),
+          templateId: Number(templateId),
+          createdBy: req.user!.id,
+          headerFields: {
+            create: (headerFields ?? []).map((f: any) => ({ ...f })),
+          },
+          sections: {
+            create: (sections ?? []).map((s: any) => ({
+              sectionId: s.sectionId,
+              title: s.title,
+              numQuestions: s.numQuestions,
+              marksPerQuestion: s.marksPerQuestion,
+              questions: {
+                create: (s.questions ?? []).map((q: any) => ({
+                  questionId: q.questionId,
+                  text: q.text,
+                  answer: q.answer,
+                  sourceQuestionId: q.sourceQuestionId
+                    ? Number(q.sourceQuestionId)
+                    : undefined,
+                  options: {
+                    create: (q.options ?? []).map(
+                      (optionText: string, i: number) => ({
+                        optionText,
+                        order: i,
+                      }),
+                    ),
+                  },
+                })),
+              },
+            })),
+          },
+        },
+        include: paperInclude,
       });
 
       res.status(201).json({ success: true, data: paper });
@@ -103,17 +144,26 @@ class examPaperController {
         | string
         | undefined;
 
-      const filter: Record<string, any> = { isDeleted: false };
-      if (subSubCategoryId) filter.subSubCategoryId = subSubCategoryId;
+      const where: Record<string, any> = { isDeleted: false };
+      if (subSubCategoryId) where.subSubCategoryId = Number(subSubCategoryId);
       if (req.user?.userRole === "teacher") {
-        filter.createdBy = req.user.id;
+        where.createdBy = req.user.id;
       }
 
-      const papers = await examPaper
-        .find(filter)
-        .select("title subSubCategoryId templateId status createdAt updatedAt")
-        .populate("subSubCategoryId", "name")
-        .sort({ updatedAt: -1 });
+      const papers = await prisma.examPaper.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          subSubCategoryId: true,
+          templateId: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+          subSubCategory: { select: { name: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+      });
 
       res.status(200).json({ success: true, data: papers });
     } catch (error: any) {
@@ -127,13 +177,20 @@ class examPaperController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
-      const filter: Record<string, any> = { _id: id, isDeleted: false };
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid paper id" });
+        return;
+      }
+      const where: Record<string, any> = { id, isDeleted: false };
       if (req.user?.userRole === "teacher") {
-        filter.createdBy = req.user.id;
+        where.createdBy = req.user.id;
       }
 
-      const paper = await examPaper.findOne(filter);
+      const paper = await prisma.examPaper.findFirst({
+        where,
+        include: paperInclude,
+      });
       if (!paper) {
         res.status(404).json({ success: false, message: "Paper not found" });
         return;
@@ -151,28 +208,76 @@ class examPaperController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid paper id" });
+        return;
+      }
       const { title, headerFields, sections, status } = req.body;
 
-      const filter: Record<string, any> = { _id: id, isDeleted: false };
+      const where: Record<string, any> = { id, isDeleted: false };
       if (req.user?.userRole === "teacher") {
-        filter.createdBy = req.user.id;
+        where.createdBy = req.user.id;
       }
 
-      const updateFields: Record<string, any> = {};
-      if (title !== undefined) updateFields.title = title;
-      if (headerFields !== undefined) updateFields.headerFields = headerFields;
-      if (sections !== undefined) updateFields.sections = sections;
-      if (status !== undefined) updateFields.status = status;
-
-      const paper = await examPaper.findOneAndUpdate(filter, updateFields, {
-        new: true,
-        runValidators: true,
-      });
-      if (!paper) {
+      const existing = await prisma.examPaper.findFirst({ where });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Paper not found" });
         return;
       }
+
+      const paper = await prisma.$transaction(async (tx) => {
+        if (headerFields !== undefined) {
+          await tx.examPaperHeaderField.deleteMany({ where: { paperId: id } });
+        }
+        if (sections !== undefined) {
+          // cascades to questions and question options
+          await tx.examPaperSection.deleteMany({ where: { paperId: id } });
+        }
+
+        await tx.examPaper.update({
+          where: { id },
+          data: {
+            ...(title !== undefined && { title }),
+            ...(status !== undefined && { status }),
+            ...(headerFields !== undefined && {
+              headerFields: {
+                create: headerFields.map((f: any) => ({ ...f })),
+              },
+            }),
+            ...(sections !== undefined && {
+              sections: {
+                create: sections.map((s: any) => ({
+                  sectionId: s.sectionId,
+                  title: s.title,
+                  numQuestions: s.numQuestions,
+                  marksPerQuestion: s.marksPerQuestion,
+                  questions: {
+                    create: (s.questions ?? []).map((q: any) => ({
+                      questionId: q.questionId,
+                      text: q.text,
+                      answer: q.answer,
+                      sourceQuestionId: q.sourceQuestionId
+                        ? Number(q.sourceQuestionId)
+                        : undefined,
+                      options: {
+                        create: (q.options ?? []).map(
+                          (optionText: string, i: number) => ({
+                            optionText,
+                            order: i,
+                          }),
+                        ),
+                      },
+                    })),
+                  },
+                })),
+              },
+            }),
+          },
+        });
+
+        return tx.examPaper.findUnique({ where: { id }, include: paperInclude });
+      });
 
       res.status(200).json({ success: true, data: paper });
     } catch (error: any) {
@@ -186,19 +291,23 @@ class examPaperController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
-      const filter: Record<string, any> = { _id: id };
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid paper id" });
+        return;
+      }
+      const where: Record<string, any> = { id };
       if (req.user?.userRole === "teacher") {
-        filter.createdBy = req.user.id;
+        where.createdBy = req.user.id;
       }
 
-      const paper = await examPaper.findOneAndUpdate(filter, {
-        isDeleted: true,
-      });
-      if (!paper) {
+      const existing = await prisma.examPaper.findFirst({ where });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Paper not found" });
         return;
       }
+
+      await prisma.examPaper.update({ where: { id }, data: { isDeleted: true } });
 
       res
         .status(200)

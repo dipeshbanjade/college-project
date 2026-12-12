@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import AssignmentSubmission from "../../model/assignmentSubmission";
+import prisma from "../../db/prismaClient";
 
 class AssignmentSubmissionController {
   async submitAssignment(
@@ -19,11 +19,22 @@ class AssignmentSubmissionController {
         return;
       }
 
-      const submission = await AssignmentSubmission.findOneAndUpdate(
-        { userId, assignmentId },
-        { userId, chapterId, assignmentId, answerText, submittedAt: new Date() },
-        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-      );
+      const assignmentIdNum = Number(assignmentId);
+      const submission = await prisma.assignmentSubmission.upsert({
+        where: { userId_assignmentId: { userId, assignmentId: assignmentIdNum } },
+        update: {
+          chapterId: Number(chapterId),
+          answerText,
+          submittedAt: new Date(),
+        },
+        create: {
+          userId,
+          chapterId: Number(chapterId),
+          assignmentId: assignmentIdNum,
+          answerText,
+          submittedAt: new Date(),
+        },
+      });
 
       res.status(200).json({
         success: true,
@@ -45,9 +56,16 @@ class AssignmentSubmissionController {
   ): Promise<void> {
     try {
       const userId = req.user?.id;
-      const { assignmentId } = req.params;
+      const assignmentId = Number(req.params.assignmentId);
 
-      const submission = await AssignmentSubmission.findOne({ userId, assignmentId });
+      if (!userId || !Number.isInteger(assignmentId)) {
+        res.status(400).json({ success: false, message: "Invalid request" });
+        return;
+      }
+
+      const submission = await prisma.assignmentSubmission.findUnique({
+        where: { userId_assignmentId: { userId, assignmentId } },
+      });
 
       res.status(200).json({
         success: true,

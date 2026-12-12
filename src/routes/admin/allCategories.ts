@@ -90,4 +90,11 @@ router.delete(
   allCategoriesController.deleteSubSubCategory,
 );
 
+router.get(
+  "/subject-report",
+  isAuthenticated,
+  authorize("sup"),
+  allCategoriesController.fetchSubjectReport,
+);
+
 export default router;

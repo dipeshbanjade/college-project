@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from "express";
-import examTemplate from "../../model/exam/examTemplate";
+import prisma from "../../db/prismaClient";
+
+const templateInclude = { fields: true, sections: true } as const;
 
 class examTemplateController {
   async createTemplate(
@@ -17,11 +19,14 @@ class examTemplateController {
         return;
       }
 
-      const template = await examTemplate.create({
-        name,
-        fields: fields ?? [],
-        sections: sections ?? [],
-        createdBy: req.user?.id,
+      const template = await prisma.examTemplate.create({
+        data: {
+          name,
+          createdBy: req.user!.id,
+          fields: { create: (fields ?? []).map((f: any) => ({ ...f })) },
+          sections: { create: (sections ?? []).map((s: any) => ({ ...s })) },
+        },
+        include: templateInclude,
       });
 
       res.status(201).json({ success: true, data: template });
@@ -36,9 +41,11 @@ class examTemplateController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const templates = await examTemplate
-        .find({ isDeleted: false })
-        .sort({ createdAt: -1 });
+      const templates = await prisma.examTemplate.findMany({
+        where: { isDeleted: false },
+        include: templateInclude,
+        orderBy: { createdAt: "desc" },
+      });
 
       res.status(200).json({ success: true, data: templates });
     } catch (error: any) {
@@ -52,10 +59,14 @@ class examTemplateController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
-      const template = await examTemplate.findOne({
-        _id: id,
-        isDeleted: false,
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid template id" });
+        return;
+      }
+      const template = await prisma.examTemplate.findFirst({
+        where: { id, isDeleted: false },
+        include: templateInclude,
       });
       if (!template) {
         res
@@ -76,7 +87,11 @@ class examTemplateController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid template id" });
+        return;
+      }
       const { name, fields, sections } = req.body;
       if (!name?.trim()) {
         res.status(400).json({
@@ -86,17 +101,40 @@ class examTemplateController {
         return;
       }
 
-      const template = await examTemplate.findOneAndUpdate(
-        { _id: id, isDeleted: false },
-        { name, fields: fields ?? [], sections: sections ?? [] },
-        { new: true, runValidators: true },
-      );
-      if (!template) {
+      const existing = await prisma.examTemplate.findFirst({
+        where: { id, isDeleted: false },
+      });
+      if (!existing) {
         res
           .status(404)
           .json({ success: false, message: "Template not found" });
         return;
       }
+
+      const fieldsArr = fields ?? [];
+      const sectionsArr = sections ?? [];
+
+      const template = await prisma.$transaction(async (tx) => {
+        await tx.examTemplateField.deleteMany({ where: { templateId: id } });
+        await tx.examTemplateSection.deleteMany({ where: { templateId: id } });
+        await tx.examTemplate.update({
+          where: { id },
+          data: {
+            name,
+            ...(fieldsArr.length
+              ? { fields: { create: fieldsArr.map((f: any) => ({ ...f })) } }
+              : {}),
+            ...(sectionsArr.length
+              ? {
+                  sections: {
+                    create: sectionsArr.map((s: any) => ({ ...s })),
+                  },
+                }
+              : {}),
+          },
+        });
+        return tx.examTemplate.findUnique({ where: { id }, include: templateInclude });
+      });
 
       res.status(200).json({ success: true, data: template });
     } catch (error: any) {
@@ -110,16 +148,23 @@ class examTemplateController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
-      const template = await examTemplate.findByIdAndUpdate(id, {
-        isDeleted: true,
-      });
-      if (!template) {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid template id" });
+        return;
+      }
+      const existing = await prisma.examTemplate.findUnique({ where: { id } });
+      if (!existing) {
         res
           .status(404)
           .json({ success: false, message: "Template not found" });
         return;
       }
+
+      await prisma.examTemplate.update({
+        where: { id },
+        data: { isDeleted: true },
+      });
 
       res.status(200).json({
         success: true,

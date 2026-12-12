@@ -76,6 +76,12 @@ router.patch(
   authorize("sup"),
   userController.approveUser,
 );
+router.patch(
+  "/approve-users",
+  isAuthenticated,
+  authorize("sup"),
+  userController.bulkApproveUsers,
+);
 router.post(
   "/login-as/:userId",
   isAuthenticated,
@@ -87,6 +93,11 @@ router.get(
   "/learner/init-data",
   isAuthenticated,
   learnerController.learnerInitData,
+);
+router.get(
+  "/learner/live-classes",
+  isAuthenticated,
+  learnerController.getUpcomingLiveClasses,
 );
 router.get(
   "/learner/chapter/:chapterId/pdf/:itemId/view",

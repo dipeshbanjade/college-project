@@ -1,6 +1,4 @@
-import mongoose from "mongoose";
-import User from "../../model/user";
-import subsubCategories from "../../model/subsubCategories";
+import prisma from "../../db/prismaClient";
 
 export interface IRegisterFields {
   fullname: string;
@@ -35,9 +33,9 @@ export const checkMyValidation = (fields: IRegisterFields): string[] => {
 };
 
 export interface ICategoryIds {
-  categoryId?: string;
-  subCategoryId?: string;
-  subSubCategoryId?: string;
+  categoryId?: string | number;
+  subCategoryId?: string | number;
+  subSubCategoryId?: string | number;
 }
 
 const categoryIdLabels: Record<keyof ICategoryIds, string> = {
@@ -56,14 +54,14 @@ export const checkCategoryValidation = (
     const value = fields[key];
     const label = categoryIdLabels[key];
 
-    if (!value) {
+    if (value === undefined || value === null || value === "") {
       if (requiredFields.includes(key)) {
         errors.push(`${label} is required`);
       }
       return;
     }
 
-    if (!mongoose.Types.ObjectId.isValid(value)) {
+    if (!Number.isInteger(Number(value))) {
       errors.push(`${label} must be a valid id`);
     }
   });
@@ -72,26 +70,33 @@ export const checkCategoryValidation = (
 };
 
 export const checkEmailExists = async (username: string) => {
-  return User.findOne({ username }).select("_id fullname username");
+  return prisma.user.findFirst({
+    where: { username },
+    select: { id: true, fullname: true, username: true },
+  });
 };
 
 export const escapeRegex = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export const findCatIdBySubSubSubCatId = (value: string) => {
-  return subsubCategories.findById(value).select("categoryId subCategoryId");
+export const findCatIdBySubSubSubCatId = (value: number) => {
+  return prisma.subSubCategory.findUnique({
+    where: { id: value },
+    select: { categoryId: true, subCategoryId: true },
+  });
 };
 
 export const getUserSubjectList = async (
-  catId?: string,
-  subcatId?: string,
+  catId?: number | null,
+  subcatId?: number | null,
 ) => {
   if (!catId || !subcatId) {
     return [];
   }
 
-  return subsubCategories
-    .find({ categoryId: catId, subCategoryId: subcatId, isActive: true })
-    .select("_id name description")
-    .sort({ name: "asc" });
+  return prisma.subSubCategory.findMany({
+    where: { categoryId: catId, subCategoryId: subcatId, isActive: true },
+    select: { id: true, name: true, description: true },
+    orderBy: { name: "asc" },
+  });
 };

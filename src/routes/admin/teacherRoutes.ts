@@ -5,6 +5,7 @@ import isAuthenticated, { authorize } from "../../middleware/auth";
 import subjectTopicController from "../../controller/admin/teacher/subjectTopicController";
 import chapterContentController from "../../controller/admin/teacher/chapterContentController";
 import ocrReaderController from "../../controller/ocrReaderController";
+import liveClassController from "../../controller/teacher/liveClassController";
 import multer from "multer";
 
 const ocrUpload = multer({
@@ -47,6 +48,25 @@ router.get(
   isAuthenticated,
   authorize("teacher", "sup"),
   teacherController.getAllAssignLearner,
+);
+
+router.post(
+  "/live-classes",
+  isAuthenticated,
+  authorize("teacher"),
+  liveClassController.createLiveClass,
+);
+router.get(
+  "/live-classes",
+  isAuthenticated,
+  authorize("teacher"),
+  liveClassController.listMyLiveClasses,
+);
+router.delete(
+  "/live-classes/:id",
+  isAuthenticated,
+  authorize("teacher"),
+  liveClassController.cancelLiveClass,
 );
 
 router.post(
@@ -144,5 +164,29 @@ router.patch(
   "/chapter/:chapterId/practice/:itemId",
   isAuthenticated,
   chapterContentController.updatePractice,
+);
+
+router.post(
+  "/chapter/:chapterId/practice/bulk",
+  isAuthenticated,
+  chapterContentController.bulkAddPractice,
+);
+
+router.post(
+  "/chapter/:chapterId/important-question",
+  isAuthenticated,
+  chapterContentController.addImportantQuestion,
+);
+
+router.patch(
+  "/chapter/:chapterId/important-question/:itemId",
+  isAuthenticated,
+  chapterContentController.updateImportantQuestion,
+);
+
+router.post(
+  "/chapter/:chapterId/important-question/bulk",
+  isAuthenticated,
+  chapterContentController.bulkAddImportantQuestion,
 );
 export default router;

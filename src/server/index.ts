@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 import path from "path";
-import databaseConnect from "../db/dbConnect";
+import { connectDb } from "../db/prismaClient";
 import userRoutes from "../routes/learner/userRoutes";
 
 const envPath = path.resolve(process.cwd(), "src", ".env");
@@ -23,7 +23,7 @@ app.get("/test", (req, res) => {
 });
 
 // Database connection with error handling
-databaseConnect().catch((error) => {
+connectDb().catch((error) => {
   console.error("Database connection failed:", error);
   process.exit(1);
 });

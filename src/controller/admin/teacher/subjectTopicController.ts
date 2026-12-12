@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import chapter from "../../../model/chapter";
+import prisma from "../../../db/prismaClient";
 import {
   checkCategoryValidation,
   findCatIdBySubSubSubCatId,
@@ -23,13 +23,14 @@ class subjectTopicController {
         return;
       }
 
-      const chapterBySubject = await chapter
-        .find({
+      const chapterBySubject = await prisma.chapter.findMany({
+        where: {
           createdBy: userId,
-          subSubCategoryId: subjectId,
+          subSubCategoryId: Number(subjectId),
           isDeleted: false,
-        })
-        .sort({ orderColumn: "asc" });
+        },
+        orderBy: { orderColumn: "asc" },
+      });
 
       res.status(200).json({
         success: true,
@@ -80,7 +81,9 @@ class subjectTopicController {
         return;
       }
 
-      const subSubCategory = await findCatIdBySubSubSubCatId(subSubCategoryId);
+      const subSubCategory = await findCatIdBySubSubSubCatId(
+        Number(subSubCategoryId),
+      );
       if (!subSubCategory) {
         res.status(404).json({
           success: false,
@@ -90,15 +93,17 @@ class subjectTopicController {
       }
       const { categoryId, subCategoryId } = subSubCategory;
 
-      const saveData = await chapter.create({
-        createdBy: userId,
-        categoryId,
-        subCategoryId,
-        subSubCategoryId,
-        chapterTitle,
-        chapterDesc,
-        chapterThumbnail,
-        orderColumn,
+      const saveData = await prisma.chapter.create({
+        data: {
+          createdBy: userId!,
+          categoryId,
+          subCategoryId,
+          subSubCategoryId: Number(subSubCategoryId),
+          chapterTitle,
+          chapterDesc,
+          chapterThumbnail,
+          orderColumn,
+        },
       });
 
       res.status(201).json({
@@ -115,7 +120,11 @@ class subjectTopicController {
 
   async updateChapter(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid chapter id" });
+        return;
+      }
       const { chapterTitle, chapterDesc, chapterThumbnail, orderColumn } =
         req.body;
 
@@ -127,19 +136,19 @@ class subjectTopicController {
         return;
       }
 
-      const updatedChapter = await chapter.findByIdAndUpdate(
-        id,
-        { chapterTitle, chapterDesc, chapterThumbnail, orderColumn },
-        { returnDocument: "after", runValidators: true },
-      );
-
-      if (!updatedChapter) {
+      const existing = await prisma.chapter.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "Chapter not found",
         });
         return;
       }
+
+      const updatedChapter = await prisma.chapter.update({
+        where: { id },
+        data: { chapterTitle, chapterDesc, chapterThumbnail, orderColumn },
+      });
 
       res.status(200).json({
         success: true,

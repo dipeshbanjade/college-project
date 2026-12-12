@@ -1,17 +1,16 @@
 import { Request, Response, NextFunction } from "express";
-import User from "../model/user";
-import { Types } from "mongoose";
-import SubCategory from "../model/subCategories";
-import { IUser } from "../TInterface/interfaceList";
+import prisma from "../db/prismaClient";
 import sendJwtToken from "../utils/jwtToken";
 import jwt from "jsonwebtoken";
-import companyProfile from "../model/companyProfile";
+import { hashPassword, comparePassword } from "../utils/authUtils";
 import {
   checkCategoryValidation,
   checkEmailExists,
   checkMyValidation,
-  escapeRegex,
 } from "./helper/helper";
+
+const isUniqueConstraintError = (error: any): boolean => error?.code === "P2002";
+
 class UserController {
   async registerUser(
     req: Request,
@@ -45,9 +44,13 @@ class UserController {
       }
 
       // No profile saved yet defaults to allowed — see getPublicSettings.
-      const profile = await companyProfile
-        .findOne()
-        .select("allowLearnerRegistration");
+      const profile = await prisma.companyProfile.findUnique({
+        where: { id: 1 },
+        select: {
+          allowLearnerRegistration: true,
+          restrictDeviceRegistration: true,
+        },
+      });
       if (profile?.allowLearnerRegistration === false) {
         res.status(403).json({
           success: false,
@@ -56,8 +59,13 @@ class UserController {
         return;
       }
 
-      if (deviceId) {
-        const deviceInUse = await User.findOne({ deviceId });
+      // Defaults to on (one account per device) when no profile row exists
+      // yet — see getPublicSettings for the same fallback.
+      const deviceCheckEnabled = profile?.restrictDeviceRegistration ?? true;
+      if (deviceCheckEnabled && deviceId) {
+        const deviceInUse = await prisma.user.findFirst({
+          where: { deviceId },
+        });
         if (deviceInUse) {
           res.status(400).json({
             success: false,
@@ -68,19 +76,29 @@ class UserController {
         }
       }
 
-      const user = (await User.create({
-        fullname,
-        username,
-        password,
-        userRole,
-        loginStep,
-        catId,
-        deviceId,
-        registrationIp: req.ip,
-        isApproved: false,
-      })) as IUser;
+      const hashedPassword = await hashPassword(password);
+      const user = await prisma.user.create({
+        data: {
+          fullname,
+          username,
+          password: hashedPassword,
+          userRole,
+          loginStep,
+          catId: catId !== undefined ? Number(catId) : undefined,
+          deviceId,
+          registrationIp: req.ip,
+          isApproved: false,
+        },
+      });
       await sendJwtToken(user, 201, res);
     } catch (error: any) {
+      if (isUniqueConstraintError(error)) {
+        res.status(400).json({
+          success: false,
+          message: "User already registered",
+        });
+        return;
+      }
       res.status(500).json({
         success: false,
         message: error.message,
@@ -102,9 +120,9 @@ class UserController {
         });
         return;
       }
-      const user = await User.findOne({
-        username,
-      }).select("+password");
+      const user = await prisma.user.findUnique({
+        where: { username },
+      });
       if (!user) {
         res.status(401).json({
           success: false,
@@ -112,7 +130,7 @@ class UserController {
         });
         return;
       }
-      const isPasswordMatched = await user.comparePassword(password);
+      const isPasswordMatched = await comparePassword(password, user.password);
       if (!isPasswordMatched) {
         res.status(401).json({
           success: false,
@@ -213,9 +231,8 @@ class UserController {
         token,
         process.env.JWT_SECRET as string,
       );
-      console.log("Decoded token:", tokenDecoded);
-      const userId = tokenDecoded.id;
-      const user = await User.findById(userId).select("+password");
+      const userId = Number(tokenDecoded.id);
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -223,7 +240,10 @@ class UserController {
         });
         return;
       }
-      const isPasswordMatched = await user.comparePassword(oldPassword);
+      const isPasswordMatched = await comparePassword(
+        oldPassword,
+        user.password,
+      );
       if (!isPasswordMatched) {
         res.status(401).json({
           success: false,
@@ -231,8 +251,11 @@ class UserController {
         });
         return;
       }
-      user.password = newPassword;
-      await user.save();
+      const hashedPassword = await hashPassword(newPassword);
+      await prisma.user.update({
+        where: { id: userId },
+        data: { password: hashedPassword },
+      });
       res.status(200).json({
         success: true,
         message: "User password changed successfully",
@@ -252,7 +275,7 @@ class UserController {
   ): Promise<void> {
     try {
       const email = req.body.email;
-      const user = await User.findOne({ email });
+      const user = await prisma.user.findFirst({ where: { username: email } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -274,12 +297,17 @@ class UserController {
 
   async getMe(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const user = await User.findById(req.user?.id);
+      const user = await prisma.user.findUnique({
+        where: { id: req.user!.id },
+        include: { profilePics: true, subSubCategories: true },
+      });
       if (!user) {
         res.status(404).json({ success: false, message: "User not found" });
         return;
       }
-      res.status(200).json({ success: true, user });
+      const { password, resetPasswordToken, resetPasswordExpire, ...safeUser } =
+        user;
+      res.status(200).json({ success: true, user: safeUser });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -299,7 +327,9 @@ class UserController {
         });
         return;
       }
-      const subCategories = await SubCategory.find({ categoryId: catId });
+      const subCategories = await prisma.subCategory.findMany({
+        where: { categoryId: catId },
+      });
       res.status(200).json({ success: true, subCategories });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -313,16 +343,17 @@ class UserController {
   ): Promise<void> {
     try {
       const { subCategoriesId } = req.body;
-      const user = await User.findById(req.user?.id);
+      const userId = req.user!.id;
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({ success: false, message: "User not found" });
         return;
       }
 
-      await User.updateOne(
-        { _id: req.user?.id },
-        { $set: { loginStep: 2, subcatId: subCategoriesId } },
-      );
+      await prisma.user.update({
+        where: { id: userId },
+        data: { loginStep: 2, subcatId: Number(subCategoriesId) },
+      });
       res.status(200).json({ success: true, message: "Subcategories saved" });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -346,16 +377,22 @@ class UserController {
         return;
       }
 
-      const user = await User.findById(req.user?.id);
+      const userId = req.user!.id;
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({ success: false, message: "User not found" });
         return;
       }
 
-      await User.updateOne(
-        { _id: req.user?.id },
-        { $set: { subsubCatId: subSubCategoryIds } },
-      );
+      await prisma.$transaction([
+        prisma.userSubSubCategory.deleteMany({ where: { userId } }),
+        prisma.userSubSubCategory.createMany({
+          data: subSubCategoryIds.map((id: any) => ({
+            userId,
+            subSubCategoryId: Number(id),
+          })),
+        }),
+      ]);
       res.status(200).json({ success: true, message: "Subjects saved" });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -377,16 +414,16 @@ class UserController {
         return;
       }
       const searchQuery = (req.query.search as string) || "";
-      const gradeId = req.query.subCatId as string | undefined;
-      if (gradeId && !Types.ObjectId.isValid(gradeId)) {
+      const gradeIdRaw = req.query.subCatId as string | undefined;
+      if (gradeIdRaw && !Number.isInteger(Number(gradeIdRaw))) {
         res.status(400).json({
           success: false,
           message: "Invalid grade id",
         });
         return;
       }
-      const catId = req.query.catId as string | undefined;
-      if (catId && !Types.ObjectId.isValid(catId)) {
+      const catIdRaw = req.query.catId as string | undefined;
+      if (catIdRaw && !Number.isInteger(Number(catIdRaw))) {
         res.status(400).json({
           success: false,
           message: "Invalid category id",
@@ -400,77 +437,66 @@ class UserController {
         100,
       );
 
-      const matchStage: Record<string, any> = { userRole: roleName };
-      if (gradeId) {
-        matchStage.subcatId = new Types.ObjectId(gradeId);
+      const where: any = { userRole: roleName };
+      if (gradeIdRaw) {
+        where.subcatId = Number(gradeIdRaw);
       }
-      if (catId) {
-        matchStage.catId = new Types.ObjectId(catId);
+      if (catIdRaw) {
+        where.catId = Number(catIdRaw);
       }
       if (searchQuery) {
-        const searchRegex = new RegExp(escapeRegex(searchQuery), "i");
-        matchStage.$or = [
-          { fullname: searchRegex },
-          { username: searchRegex },
-          { phoneNo: searchRegex },
+        where.OR = [
+          { fullname: { contains: searchQuery } },
+          { username: { contains: searchQuery } },
+          { phoneNo: { contains: searchQuery } },
         ];
       }
 
-      const pipeline: any[] = [
-        { $match: matchStage },
-        {
-          $lookup: {
-            from: "categories",
-            localField: "catId",
-            foreignField: "_id",
-            as: "Category",
-          },
+      const include = {
+        profilePics: true,
+        category: { select: { id: true, name: true } },
+        subCategory: { select: { id: true, name: true } },
+        subSubCategories: {
+          include: { subSubCategory: { select: { id: true, name: true } } },
         },
-        {
-          $lookup: {
-            from: "subcategories",
-            localField: "subcatId",
-            foreignField: "_id",
-            as: "SubCategory",
-          },
-        },
-        {
-          $lookup: {
-            from: "subsubcategories",
-            localField: "subsubCatId",
-            foreignField: "_id",
-            as: "SubSubCategory",
-          },
-        },
-        // Sort while createdAt is still on the document — the $project
-        // below drops every field it doesn't list, so sorting after it
-        // would silently sort on a field that no longer exists.
-        { $sort: { createdAt: -1 } },
-        {
-          $project: {
-            fullname: 1,
-            username: 1,
-            profilePic: 1,
-            phoneNo: 1,
-            createdAt: 1,
-            isApproved: 1,
-            isActive: 1,
-            grade: { $arrayElemAt: ["$SubCategory", 0] },
-            "Category._id": 1,
-            "Category.name": 1,
-            "SubCategory._id": 1,
-            "SubCategory.name": 1,
-            "SubSubCategory._id": 1,
-            "SubSubCategory.name": 1,
-          },
-        },
-      ];
+      } as const;
+
+      const toLegacyShape = (u: any) => ({
+        _id: u.id,
+        fullname: u.fullname,
+        username: u.username,
+        profilePic: u.profilePics.map((p: any) => ({
+          public_id: p.publicId,
+          url: p.url,
+        })),
+        phoneNo: u.phoneNo,
+        createdAt: u.createdAt,
+        isApproved: u.isApproved,
+        isActive: u.isActive,
+        grade: u.subCategory
+          ? { _id: u.subCategory.id, name: u.subCategory.name }
+          : null,
+        Category: u.category
+          ? [{ _id: u.category.id, name: u.category.name }]
+          : [],
+        SubCategory: u.subCategory
+          ? [{ _id: u.subCategory.id, name: u.subCategory.name }]
+          : [],
+        SubSubCategory: u.subSubCategories.map((x: any) => ({
+          _id: x.subSubCategory.id,
+          name: x.subSubCategory.name,
+        })),
+      });
 
       if (!havePagination) {
-        const userList = await User.aggregate(pipeline);
+        const userList = await prisma.user.findMany({
+          where,
+          include,
+          orderBy: { createdAt: "desc" },
+        });
         res.status(200).json({
           success: true,
-          data: userList,
+          data: userList.map(toLegacyShape),
           permissions: {
             canAdd: req.user?.userRole === "sup",
             canEdit: ["sup", "teacher"].includes(req.user?.userRole || ""),
@@ -480,19 +506,20 @@ class UserController {
         return;
       }
 
-      pipeline.push({
-        $facet: {
-          data: [{ $skip: (page - 1) * limit }, { $limit: limit }],
-          totalCount: [{ $count: "count" }],
-        },
-      });
-
-      const [result] = await User.aggregate(pipeline);
-      const total = result?.totalCount?.[0]?.count || 0;
+      const [userList, total] = await prisma.$transaction([
+        prisma.user.findMany({
+          where,
+          include,
+          orderBy: { createdAt: "desc" },
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+        prisma.user.count({ where }),
+      ]);
 
       res.status(200).json({
         success: true,
-        data: result?.data || [],
+        data: userList.map(toLegacyShape),
         permissions: {
           canAdd: req.user?.userRole === "sup",
           canEdit: ["sup", "teacher"].includes(req.user?.userRole || ""),
@@ -535,7 +562,6 @@ class UserController {
         ...checkMyValidation({ fullname, username, password, confirmPassword }),
         ...checkCategoryValidation(
           { categoryId: catId },
-          // ["categoryId", "subCategoryId"],
           ["categoryId"],
         ),
       ];
@@ -556,24 +582,42 @@ class UserController {
         return;
       }
 
-      const user = (await User.create({
-        fullname,
-        username,
-        password,
-        userRole,
-        loginStep: 2,
-        catId,
-        subcatId,
-        subsubCatId,
-        // Admin created this account directly — no approval gate needed.
-        isApproved: true,
-      })) as IUser;
+      const hashedPassword = await hashPassword(password);
+      const user = await prisma.user.create({
+        data: {
+          fullname,
+          username,
+          password: hashedPassword,
+          userRole,
+          loginStep: 2,
+          catId: catId !== undefined ? Number(catId) : undefined,
+          subcatId: subcatId !== undefined ? Number(subcatId) : undefined,
+          // Admin created this account directly — no approval gate needed.
+          isApproved: true,
+          ...(Array.isArray(subsubCatId) && subsubCatId.length
+            ? {
+                subSubCategories: {
+                  create: subsubCatId.map((id: any) => ({
+                    subSubCategoryId: Number(id),
+                  })),
+                },
+              }
+            : {}),
+        },
+      });
 
       res.status(201).json({
         success: true,
         message: `Teacher created successfully: ${user.username}`,
       });
     } catch (error: any) {
+      if (isUniqueConstraintError(error)) {
+        res.status(400).json({
+          success: false,
+          message: "User already registered",
+        });
+        return;
+      }
       res.status(500).json({
         success: false,
         message: error.message,
@@ -587,8 +631,12 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
-      const user = await User.findById(userId);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -603,9 +651,11 @@ class UserController {
         });
         return;
       }
+      const { password, resetPasswordToken, resetPasswordExpire, ...safeUser } =
+        user;
       res.status(200).json({
         success: true,
-        user,
+        user: safeUser,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -621,8 +671,12 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
-      const user = await User.findById(userId);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -638,22 +692,25 @@ class UserController {
         return;
       }
 
-      const allowedFields = [
-        "fullname",
-        "phoneNo",
-        "profilePic",
-        "catId",
-        "subcatId",
-        "subsubCatId",
-      ] as const;
+      const allowedScalarFields = ["fullname", "phoneNo", "catId", "subcatId"] as const;
       const updateFields: Record<string, any> = {};
-      allowedFields.forEach((field) => {
+      allowedScalarFields.forEach((field) => {
         if (req.body[field] !== undefined) {
-          updateFields[field] = req.body[field];
+          updateFields[field] =
+            field === "catId" || field === "subcatId"
+              ? Number(req.body[field])
+              : req.body[field];
         }
       });
 
-      if (!Object.keys(updateFields).length) {
+      const hasProfilePic = req.body.profilePic !== undefined;
+      const hasSubsubCatId = req.body.subsubCatId !== undefined;
+
+      if (
+        !Object.keys(updateFields).length &&
+        !hasProfilePic &&
+        !hasSubsubCatId
+      ) {
         res.status(400).json({
           success: false,
           message: "No fields provided to update",
@@ -661,7 +718,41 @@ class UserController {
         return;
       }
 
-      await User.updateOne({ _id: userId }, { $set: updateFields });
+      await prisma.$transaction(async (tx) => {
+        if (Object.keys(updateFields).length) {
+          await tx.user.update({ where: { id: userId }, data: updateFields });
+        }
+        if (hasProfilePic) {
+          await tx.userProfilePic.deleteMany({ where: { userId } });
+          const pics = Array.isArray(req.body.profilePic)
+            ? req.body.profilePic
+            : [];
+          if (pics.length) {
+            await tx.userProfilePic.createMany({
+              data: pics.map((p: any) => ({
+                userId,
+                publicId: p.public_id,
+                url: p.url,
+              })),
+            });
+          }
+        }
+        if (hasSubsubCatId) {
+          await tx.userSubSubCategory.deleteMany({ where: { userId } });
+          const ids = Array.isArray(req.body.subsubCatId)
+            ? req.body.subsubCatId
+            : [];
+          if (ids.length) {
+            await tx.userSubSubCategory.createMany({
+              data: ids.map((id: any) => ({
+                userId,
+                subSubCategoryId: Number(id),
+              })),
+            });
+          }
+        }
+      });
+
       res.status(200).json({
         success: true,
         message: "User updated successfully",
@@ -680,8 +771,15 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
-      const user = await User.findById(userId);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
+      const isApproved =
+        typeof req.body?.isApproved === "boolean" ? req.body.isApproved : true;
+
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -690,12 +788,50 @@ class UserController {
         return;
       }
 
-      user.isApproved = true;
-      await user.save();
+      await prisma.user.update({
+        where: { id: userId },
+        data: { isApproved },
+      });
 
       res.status(200).json({
         success: true,
-        message: `${user.fullname} has been approved`,
+        message: `${user.fullname} has been ${isApproved ? "approved" : "unapproved"}`,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  async bulkApproveUsers(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const userIds = Array.isArray(req.body?.userIds)
+        ? req.body.userIds.map(Number)
+        : [];
+      if (!userIds.length || userIds.some((id: number) => !Number.isInteger(id))) {
+        res.status(400).json({
+          success: false,
+          message: "Please provide a list of valid user ids",
+        });
+        return;
+      }
+      const isApproved =
+        typeof req.body?.isApproved === "boolean" ? req.body.isApproved : true;
+
+      const { count } = await prisma.user.updateMany({
+        where: { id: { in: userIds } },
+        data: { isApproved },
+      });
+
+      res.status(200).json({
+        success: true,
+        message: `${count} learner${count === 1 ? "" : "s"} ${isApproved ? "approved" : "unapproved"}`,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -711,8 +847,12 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
-      const user = await User.findById(userId);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: userId } });
       if (!user) {
         res.status(404).json({
           success: false,
@@ -721,10 +861,10 @@ class UserController {
         return;
       }
 
-      await User.updateOne(
-        { _id: userId },
-        { $set: { isDeleted: true, isActive: false } },
-      );
+      await prisma.user.update({
+        where: { id: userId },
+        data: { isDeleted: true, isActive: false },
+      });
       res.status(200).json({
         success: true,
         message: "User deleted successfully",
@@ -743,9 +883,13 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
+      const userId = Number(req.params.userId);
       const { newPassword, confirmPassword } = req.body;
 
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
       if (!newPassword || newPassword.length < 6) {
         res.status(400).json({
           success: false,
@@ -763,9 +907,8 @@ class UserController {
 
       // Usable for both learners and teachers — a superadmin resets
       // either from their respective management page.
-      const targetUser = await User.findOne({
-        _id: userId,
-        userRole: { $in: ["user", "teacher"] },
+      const targetUser = await prisma.user.findFirst({
+        where: { id: userId, userRole: { in: ["user", "teacher"] } },
       });
       if (!targetUser) {
         res.status(404).json({
@@ -775,8 +918,11 @@ class UserController {
         return;
       }
 
-      targetUser.password = newPassword;
-      await targetUser.save();
+      const hashedPassword = await hashPassword(newPassword);
+      await prisma.user.update({
+        where: { id: userId },
+        data: { password: hashedPassword },
+      });
       res.status(200).json({
         success: true,
         message: "Password changed successfully",
@@ -798,16 +944,17 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
       const isActive =
         typeof req.body?.isActive === "boolean" ? req.body.isActive : false;
 
-      const targetUser = await User.findOneAndUpdate(
-        { _id: userId, userRole: { $in: ["user", "teacher"] } },
-        { $set: { isActive } },
-        { new: true },
-      );
-
+      const targetUser = await prisma.user.findFirst({
+        where: { id: userId, userRole: { in: ["user", "teacher"] } },
+      });
       if (!targetUser) {
         res.status(404).json({
           success: false,
@@ -816,9 +963,14 @@ class UserController {
         return;
       }
 
+      const updated = await prisma.user.update({
+        where: { id: userId },
+        data: { isActive },
+      });
+
       res.status(200).json({
         success: true,
-        message: `${targetUser.fullname} ${isActive ? "activated" : "deactivated"} successfully`,
+        message: `${updated.fullname} ${isActive ? "activated" : "deactivated"} successfully`,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -837,10 +989,13 @@ class UserController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { userId } = req.params;
-      const targetUser = await User.findOne({
-        _id: userId,
-        userRole: { $in: ["user", "teacher"] },
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId)) {
+        res.status(400).json({ success: false, message: "Invalid user id" });
+        return;
+      }
+      const targetUser = await prisma.user.findFirst({
+        where: { id: userId, userRole: { in: ["user", "teacher"] } },
       });
 
       if (!targetUser) {

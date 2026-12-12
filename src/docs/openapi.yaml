@@ -1,0 +1,638 @@
+openapi: 3.0.3
+info:
+  title: eLearning API — Mobile (Learner) Reference
+  version: "1.0.0"
+  description: |
+    REST API surface for a learner-facing mobile client. This covers
+    registration/login, onboarding (category → grade → subject), the
+    learner dashboard (subjects, chapters, content, practice questions,
+    assignments, live classes, notices), and public company settings.
+
+    There is no separate "mobile API" — this is the same backend the web
+    frontend calls, scoped here to the endpoints a learner app needs.
+    Admin/teacher/superadmin management endpoints (content authoring,
+    user management, exam paper builder, etc.) are intentionally left out.
+  contact:
+    name: Softtonic Nepal
+
+servers:
+  - url: http://localhost:8093/api
+    description: Local development
+
+tags:
+  - name: Auth
+    description: Registration, login, logout, password change
+  - name: Onboarding
+    description: One-time setup after registration — picking grade and subjects
+  - name: Public
+    description: No authentication required
+  - name: Dashboard
+    description: Subjects, chapters, and their content
+  - name: Assignments
+    description: Submitting and checking assignment answers
+  - name: Live Classes
+    description: Upcoming Google Meet live classes
+  - name: Notices
+    description: Announcements visible to the learner
+
+security:
+  - bearerAuth: []
+
+paths:
+  /:
+    get:
+      tags: [Public]
+      summary: Categories offered (with subcategories)
+      description: >
+        Powers the "What we offer" section on the login/register pages.
+        No authentication required.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, example: 1 }
+                        name: { type: string, example: "Academic" }
+                        subCategories:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: integer, example: 2 }
+                              name: { type: string, example: "Class 12" }
+
+  /company-profile/public:
+    get:
+      tags: [Public]
+      summary: Public institute branding + registration toggle
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      allowLearnerRegistration: { type: boolean }
+                      schoolName: { type: string, example: "Softtonic Nepal" }
+                      tagline: { type: string, example: "learn smarter" }
+                      logo:
+                        type: string
+                        description: Data URI or hosted URL of the logo image
+
+  /register:
+    post:
+      tags: [Auth]
+      summary: Register a new learner
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullname, username, password, confirmPassword, catId]
+              properties:
+                fullname: { type: string, example: "Dipesh Banjade" }
+                username:
+                  type: string
+                  format: email
+                  example: learner@example.com
+                password: { type: string, format: password, minLength: 6, maxLength: 16 }
+                confirmPassword: { type: string, format: password }
+                catId:
+                  type: string
+                  description: Category id, from `GET /` — selected at registration
+                deviceId:
+                  type: string
+                  description: >
+                    Stable per-device identifier. Used to enforce "one
+                    account per device" when the superadmin has that
+                    setting turned on — omit it and the check is skipped.
+      responses:
+        "201": { $ref: "#/components/responses/AuthSuccess" }
+        "400":
+          description: Validation failed, registration closed, or device already used
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSuccess" }
+        "401":
+          description: Invalid email or password
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Account deactivated, or free trial ended awaiting approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      responses:
+        "200": { $ref: "#/components/responses/SimpleSuccess" }
+
+  /change-password:
+    post:
+      tags: [Auth]
+      summary: Change the logged-in user's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oldPassword, newPassword]
+              properties:
+                oldPassword: { type: string, format: password }
+                newPassword: { type: string, format: password }
+      responses:
+        "200": { $ref: "#/components/responses/SimpleSuccess" }
+        "401":
+          description: Old password incorrect, or no/invalid token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /subcategores:
+    get:
+      tags: [Onboarding]
+      summary: Grades available in the learner's category
+      description: Step 1 of onboarding — pick a grade within the category chosen at registration.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  subCategories:
+                    type: array
+                    items: { $ref: "#/components/schemas/SubCategory" }
+
+  /user-subcategores:
+    post:
+      tags: [Onboarding]
+      summary: Save the chosen grade
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subCategoriesId]
+              properties:
+                subCategoriesId: { type: string, description: Grade (subcategory) id }
+      responses:
+        "200": { $ref: "#/components/responses/SimpleSuccess" }
+
+  /admin/subsubcategories:
+    get:
+      tags: [Onboarding]
+      summary: Subjects available in the chosen grade
+      description: >
+        Step 2 of onboarding — pick one or more subjects within the grade
+        just saved. (Path is `/admin/...` for historical reasons; any
+        authenticated user, including learners, can call it.)
+      parameters:
+        - name: subCategoryId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 1000 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Subject" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+
+  /user-subjects:
+    post:
+      tags: [Onboarding]
+      summary: Save the chosen subject(s)
+      description: Completes onboarding — after this, `GET /learner/init-data` returns real content.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subSubCategoryIds]
+              properties:
+                subSubCategoryIds:
+                  type: array
+                  items: { type: string }
+                  description: One or more subSubCategory ids from `GET /admin/subsubcategories`
+      responses:
+        "200": { $ref: "#/components/responses/SimpleSuccess" }
+        "400":
+          description: No subjects selected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /learner/init-data:
+    get:
+      tags: [Dashboard]
+      summary: Dashboard payload — subject list, selected subject, and its chapters
+      description: >
+        Call with no `subjectId` on first load — the server resolves a
+        sensible default (preferring a subject that actually has chapters).
+        Call again with `subjectId` when the learner switches subjects
+        from the dropdown.
+      parameters:
+        - name: subjectId
+          in: query
+          required: false
+          schema: { type: string }
+          description: subSubCategory id to switch to
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      subjectList:
+                        type: array
+                        items: { $ref: "#/components/schemas/Subject" }
+                      selectedSubjectId: { type: string }
+                      chapters:
+                        type: array
+                        items: { $ref: "#/components/schemas/Chapter" }
+        "400":
+          description: Registration/onboarding incomplete
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /learner/chapter/{chapterId}/pdf/{itemId}/view:
+    get:
+      tags: [Dashboard]
+      summary: Stream a chapter's PDF file
+      description: Returns the raw PDF (`application/pdf`), not JSON.
+      parameters:
+        - name: chapterId
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: integer }
+          description: ChapterPdf id
+      responses:
+        "200":
+          description: The PDF file
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "403":
+          description: Not available for the learner's grade
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Chapter or file not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "415":
+          description: File is a .doc/.docx and can't be streamed inline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /learner/assignment-submit:
+    post:
+      tags: [Assignments]
+      summary: Submit (or resubmit) an answer to an assignment
+      description: Resubmitting the same assignment overwrites the previous answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chapterId, assignmentId, answerText]
+              properties:
+                chapterId: { type: integer }
+                assignmentId: { type: integer }
+                answerText: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  data: { $ref: "#/components/schemas/AssignmentSubmission" }
+        "400":
+          description: Missing required fields
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /learner/assignment-submission/{assignmentId}:
+    get:
+      tags: [Assignments]
+      summary: Get the learner's own submission for one assignment
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK — `data` is `null` if nothing was submitted yet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    oneOf:
+                      - { $ref: "#/components/schemas/AssignmentSubmission" }
+                      - { type: "null" }
+
+  /learner/live-classes:
+    get:
+      tags: [Live Classes]
+      summary: Upcoming/live Google Meet classes for the learner's subjects
+      description: Returns at most 10, soonest first; cancelled and already-ended classes are excluded.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        title: { type: string }
+                        teacherName: { type: string }
+                        subjectName: { type: string }
+                        startTime: { type: string, format: date-time }
+                        endTime: { type: string, format: date-time }
+                        meetLink: { type: string, format: uri }
+                        status:
+                          type: string
+                          enum: [upcoming, live, ended, cancelled]
+
+  /notices:
+    get:
+      tags: [Notices]
+      summary: Active notices visible to the learner
+      description: Includes institute-wide notices and ones targeted at the learner's grade; date-windowed by start/end date.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notice" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Pass the `token` returned by `/login` or `/register` as
+        `Authorization: Bearer <token>` on every endpoint below except
+        those tagged **Public**.
+
+  responses:
+    SimpleSuccess:
+      description: OK
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean }
+              message: { type: string }
+
+    AuthSuccess:
+      description: Registered/logged in
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean }
+              token:
+                type: string
+                description: JWT — also set as an httpOnly cookie, but a mobile client should store and send it itself
+              loginUser: { $ref: "#/components/schemas/User" }
+              subjectList:
+                type: array
+                items: { $ref: "#/components/schemas/Subject" }
+                description: Empty until onboarding (grade + subject) is completed
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        message:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        fullname: { type: string }
+        username: { type: string, format: email }
+        userRole: { type: string, enum: [user, teacher, sup] }
+        loginStep:
+          type: integer
+          description: 1 = needs onboarding, 2 = onboarding complete
+        isActive: { type: boolean }
+        isApproved:
+          type: boolean
+          description: Self-registered learners get a 24h grace period before this is required
+        catId: { type: integer, nullable: true }
+        subcatId: { type: integer, nullable: true }
+        token: { type: string, description: Same JWT as the top-level `token` field }
+        createdAt: { type: string, format: date-time }
+
+    SubCategory:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: "Class 12" }
+        categoryId: { type: integer }
+
+    Subject:
+      type: object
+      description: A subSubCategory — the actual enrollable course (e.g. "Class 12 Computer Science")
+      properties:
+        id: { type: integer }
+        name: { type: string, example: "Computer Science" }
+        description: { type: string, nullable: true }
+
+    Chapter:
+      type: object
+      properties:
+        id: { type: integer }
+        chapterTitle: { type: string }
+        chapterDesc: { type: string, nullable: true }
+        chapterThumbnail: { type: string, nullable: true }
+        orderColumn: { type: integer, nullable: true }
+        isEnable: { type: boolean }
+        chapterContent:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              title: { type: string }
+              content: { type: string, description: Rich HTML }
+        chapterPdf:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              title: { type: string, nullable: true }
+              fileUrl: { type: string, nullable: true }
+        chapterVideo:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              title: { type: string, nullable: true }
+              videoLinkUrl: { type: string, nullable: true }
+              order: { type: integer, nullable: true }
+        chapterAssignment:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              title: { type: string, nullable: true }
+              hint: { type: string, nullable: true }
+              deadline: { type: string, format: date-time, nullable: true }
+        chapterPractice:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              question: { type: string, description: Rich HTML, may contain KaTeX markup }
+              option:
+                type: array
+                items: { type: string }
+                description: Exactly 4 items (Option A–D), each rich HTML
+              answer:
+                type: string
+                enum: [A, B, C, D]
+                description: Which option is correct
+
+    AssignmentSubmission:
+      type: object
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        chapterId: { type: integer }
+        assignmentId: { type: integer }
+        answerText: { type: string }
+        submittedAt: { type: string, format: date-time }
+
+    Notice:
+      type: object
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        authorRole: { type: string, enum: [sup, teacher] }
+        authorName: { type: string }
+        image: { type: string, nullable: true }
+        video: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        grade:
+          type: object
+          nullable: true
+          properties:
+            name: { type: string }

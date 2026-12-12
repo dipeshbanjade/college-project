@@ -2,18 +2,49 @@ import { Request, Response } from "express";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import chapter from "../../../model/chapter";
+import prisma from "../../../db/prismaClient";
+
+export const chapterInclude = {
+  contents: true,
+  pdfs: true,
+  videos: { orderBy: { order: "asc" as const } },
+  assignments: true,
+  practices: { include: { options: { orderBy: { order: "asc" as const } } } },
+  importantQuestions: true,
+} as const;
+
+export const mapChapter = (c: any) => ({
+  ...c,
+  chapterContent: c.contents,
+  chapterPdf: c.pdfs,
+  chapterVideo: c.videos,
+  chapterAssignment: c.assignments,
+  chapterPractice: c.practices.map((p: any) => ({
+    id: p.id,
+    question: p.question,
+    answer: p.answer,
+    option: p.options.map((o: any) => o.optionText),
+  })),
+  chapterImportantQuestion: c.importantQuestions,
+});
 
 class chapterContentController {
   async getChapter(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
-      const chapterDoc = await chapter.findById(chapterId);
+      const chapterId = Number(req.params.chapterId);
+      if (!Number.isInteger(chapterId)) {
+        res.status(400).json({ success: false, message: "Invalid chapter id" });
+        return;
+      }
+      const chapterDoc = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
       if (!chapterDoc) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
-      res.status(200).json({ success: true, data: chapterDoc });
+      res.status(200).json({ success: true, data: mapChapter(chapterDoc) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -21,18 +52,16 @@ class chapterContentController {
 
   async getContent(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, contentId } = req.params;
-      const chapterDoc = await chapter
-        .findById(chapterId)
-        .select("chapterContent");
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
+      const chapterId = Number(req.params.chapterId);
+      const contentId = Number(req.params.contentId);
+      if (!Number.isInteger(chapterId) || !Number.isInteger(contentId)) {
+        res.status(400).json({ success: false, message: "Invalid id" });
         return;
       }
 
-      const contentItem = chapterDoc.chapterContent?.find(
-        (item: any) => item._id?.toString() === contentId,
-      );
+      const contentItem = await prisma.chapterContent.findFirst({
+        where: { id: contentId, chapterId },
+      });
       if (!contentItem) {
         res.status(404).json({ success: false, message: "Content not found" });
         return;
@@ -46,7 +75,7 @@ class chapterContentController {
 
   async addContent(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
+      const chapterId = Number(req.params.chapterId);
       const { title, content } = req.body;
 
       if (!title?.trim()) {
@@ -57,16 +86,21 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
 
-      (chapterDoc.chapterContent ??= []).push({ title, content } as any);
-      await chapterDoc.save();
+      await prisma.chapterContent.create({ data: { chapterId, title, content } });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(201).json({ success: true, data: chapterDoc });
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -74,7 +108,8 @@ class chapterContentController {
 
   async updateContent(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
       const { title, content } = req.body;
 
       if (!title?.trim()) {
@@ -85,23 +120,24 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
-        return;
-      }
-
-      const item = (chapterDoc.chapterContent as any)?.id(itemId);
-      if (!item) {
+      const existing = await prisma.chapterContent.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Content not found" });
         return;
       }
 
-      item.title = title;
-      item.content = content;
-      await chapterDoc.save();
+      await prisma.chapterContent.update({
+        where: { id: itemId },
+        data: { title, content },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(200).json({ success: true, data: chapterDoc });
+      res.status(200).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -109,7 +145,7 @@ class chapterContentController {
 
   async addVideo(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
+      const chapterId = Number(req.params.chapterId);
       const { title, url, order } = req.body;
 
       if (!url?.trim()) {
@@ -119,20 +155,23 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
 
-      (chapterDoc.chapterVideo ??= []).push({
-        title,
-        videoLink: { url },
-        order,
+      await prisma.chapterVideo.create({
+        data: { chapterId, title, videoLinkUrl: url, order },
       });
-      await chapterDoc.save();
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(201).json({ success: true, data: chapterDoc });
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -140,7 +179,8 @@ class chapterContentController {
 
   async updateVideo(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
       const { title, url, order } = req.body;
 
       if (!url?.trim()) {
@@ -150,24 +190,24 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
-        return;
-      }
-
-      const item = (chapterDoc.chapterVideo as any)?.id(itemId);
-      if (!item) {
+      const existing = await prisma.chapterVideo.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Video not found" });
         return;
       }
 
-      item.title = title;
-      item.videoLink = { ...item.videoLink, url };
-      item.order = order;
-      await chapterDoc.save();
+      await prisma.chapterVideo.update({
+        where: { id: itemId },
+        data: { title, videoLinkUrl: url, order },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(200).json({ success: true, data: chapterDoc });
+      res.status(200).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -175,7 +215,7 @@ class chapterContentController {
 
   async addPdf(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
+      const chapterId = Number(req.params.chapterId);
       const { title, url } = req.body;
 
       if (!url?.trim()) {
@@ -185,16 +225,21 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
 
-      (chapterDoc.chapterPdf ??= []).push({ title, file: { url } });
-      await chapterDoc.save();
+      await prisma.chapterPdf.create({ data: { chapterId, title, fileUrl: url } });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(201).json({ success: true, data: chapterDoc });
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -202,8 +247,8 @@ class chapterContentController {
 
   async uploadPdf(req: Request, res: Response): Promise<void> {
     try {
-      const file = req.file;
-      const { chapterId } = req.params;
+      const file = (req as any).file;
+      const chapterId = Number(req.params.chapterId);
       const title = (req.body.title as string | undefined)?.trim();
       if (!file) {
         res.status(400).json({
@@ -219,9 +264,10 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter
-        .findById(chapterId)
-        .select("subCategoryId chapterPdf");
+      const chapterDoc = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        select: { subCategoryId: true },
+      });
       if (!chapterDoc) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
@@ -231,7 +277,7 @@ class chapterContentController {
         process.cwd(),
         "assets",
         "grades",
-        chapterDoc.subCategoryId.toString(),
+        String(chapterDoc.subCategoryId),
       );
       await fs.mkdir(gradeDirectory, { recursive: true });
       const originalExtension = path.extname(file.originalname).toLowerCase();
@@ -244,9 +290,12 @@ class chapterContentController {
       await fs.writeFile(path.join(gradeDirectory, fileName), file.buffer);
 
       const url = `${req.protocol}://${req.get("host")}/assets/grades/${chapterDoc.subCategoryId}/${fileName}`;
-      (chapterDoc.chapterPdf ??= []).push({ title, file: { url } } as any);
-      await chapterDoc.save();
-      res.status(201).json({ success: true, data: chapterDoc, url });
+      await prisma.chapterPdf.create({ data: { chapterId, title, fileUrl: url } });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+      res.status(201).json({ success: true, data: mapChapter(updated), url });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -254,17 +303,19 @@ class chapterContentController {
 
   async viewPdf(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
-      const chapterDoc = await chapter
-        .findById(chapterId)
-        .select("subCategoryId chapterPdf");
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
+      const chapterDoc = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        select: { subCategoryId: true },
+      });
       if (!chapterDoc) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
       if (
         req.user?.userRole === "user" &&
-        req.user.subcatId !== chapterDoc.subCategoryId.toString()
+        req.user.subcatId !== chapterDoc.subCategoryId
       ) {
         res.status(403).json({
           success: false,
@@ -272,14 +323,16 @@ class chapterContentController {
         });
         return;
       }
-      const item = (chapterDoc.chapterPdf as any)?.id(itemId);
-      if (!item?.file?.url) {
+      const item = await prisma.chapterPdf.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!item?.fileUrl) {
         res.status(404).json({ success: false, message: "Book not found" });
         return;
       }
-      const assetPath = item.file.url.startsWith("http")
-        ? new URL(item.file.url).pathname
-        : item.file.url;
+      const assetPath = item.fileUrl.startsWith("http")
+        ? new URL(item.fileUrl).pathname
+        : item.fileUrl;
       const assetsRoot = path.resolve(process.cwd(), "assets");
       const filePath = path.resolve(process.cwd(), `.${assetPath}`);
       if (!filePath.startsWith(`${assetsRoot}${path.sep}`)) {
@@ -306,7 +359,8 @@ class chapterContentController {
 
   async updatePdf(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
       const { title, url } = req.body;
 
       if (!url?.trim()) {
@@ -316,23 +370,24 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
-        return;
-      }
-
-      const item = (chapterDoc.chapterPdf as any)?.id(itemId);
-      if (!item) {
+      const existing = await prisma.chapterPdf.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
         res.status(404).json({ success: false, message: "PDF not found" });
         return;
       }
 
-      item.title = title;
-      item.file = { ...item.file, url };
-      await chapterDoc.save();
+      await prisma.chapterPdf.update({
+        where: { id: itemId },
+        data: { title, fileUrl: url },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(200).json({ success: true, data: chapterDoc });
+      res.status(200).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -340,7 +395,7 @@ class chapterContentController {
 
   async addAssignment(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
+      const chapterId = Number(req.params.chapterId);
       const { title, hint, deadline } = req.body;
 
       if (!title?.trim()) {
@@ -351,16 +406,28 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
 
-      (chapterDoc.chapterAssignment ??= []).push({ title, hint, deadline });
-      await chapterDoc.save();
+      await prisma.chapterAssignment.create({
+        data: {
+          chapterId,
+          title,
+          hint,
+          deadline: deadline ? new Date(deadline) : null,
+        },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(201).json({ success: true, data: chapterDoc });
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -368,7 +435,8 @@ class chapterContentController {
 
   async updateAssignment(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
       const { title, hint, deadline } = req.body;
 
       if (!title?.trim()) {
@@ -379,26 +447,26 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
-        return;
-      }
-
-      const item = (chapterDoc.chapterAssignment as any)?.id(itemId);
-      if (!item) {
+      const existing = await prisma.chapterAssignment.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
         res
           .status(404)
           .json({ success: false, message: "Assignment not found" });
         return;
       }
 
-      item.title = title;
-      item.hint = hint;
-      item.deadline = deadline;
-      await chapterDoc.save();
+      await prisma.chapterAssignment.update({
+        where: { id: itemId },
+        data: { title, hint, deadline: deadline ? new Date(deadline) : null },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(200).json({ success: true, data: chapterDoc });
+      res.status(200).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -406,7 +474,7 @@ class chapterContentController {
 
   async addPractice(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId } = req.params;
+      const chapterId = Number(req.params.chapterId);
       const { question, option, answer } = req.body;
 
       if (!question?.trim()) {
@@ -416,16 +484,38 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
         res.status(404).json({ success: false, message: "Chapter not found" });
         return;
       }
 
-      (chapterDoc.chapterPractice ??= []).push({ question, option, answer });
-      await chapterDoc.save();
+      const options: string[] = Array.isArray(option) ? option : [];
+      await prisma.chapterPractice.create({
+        data: {
+          chapterId,
+          question,
+          answer,
+          ...(options.length
+            ? {
+                options: {
+                  create: options.map((optionText, i) => ({
+                    optionText,
+                    order: i,
+                  })),
+                },
+              }
+            : {}),
+        },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
 
-      res.status(201).json({ success: true, data: chapterDoc });
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -433,7 +523,8 @@ class chapterContentController {
 
   async updatePractice(req: Request, res: Response): Promise<void> {
     try {
-      const { chapterId, itemId } = req.params;
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
       const { question, option, answer } = req.body;
 
       if (!question?.trim()) {
@@ -443,24 +534,226 @@ class chapterContentController {
         return;
       }
 
-      const chapterDoc = await chapter.findById(chapterId);
-      if (!chapterDoc) {
-        res.status(404).json({ success: false, message: "Chapter not found" });
-        return;
-      }
-
-      const item = (chapterDoc.chapterPractice as any)?.id(itemId);
-      if (!item) {
+      const existing = await prisma.chapterPractice.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
         res.status(404).json({ success: false, message: "Question not found" });
         return;
       }
 
-      item.question = question;
-      item.option = option;
-      item.answer = answer;
-      await chapterDoc.save();
+      const options: string[] = Array.isArray(option) ? option : [];
+      const ops: any[] = [
+        prisma.chapterPractice.update({
+          where: { id: itemId },
+          data: { question, answer },
+        }),
+        prisma.chapterPracticeOption.deleteMany({ where: { practiceId: itemId } }),
+      ];
+      if (options.length) {
+        ops.push(
+          prisma.chapterPracticeOption.createMany({
+            data: options.map((optionText, i) => ({
+              practiceId: itemId,
+              optionText,
+              order: i,
+            })),
+          }),
+        );
+      }
+      await prisma.$transaction(ops);
 
-      res.status(200).json({ success: true, data: chapterDoc });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+
+      res.status(200).json({ success: true, data: mapChapter(updated) });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  // Bulk-import from the Excel/CSV practice-question template — one
+  // transaction so a partially-bad file never leaves half its questions
+  // saved. Each question is validated the same way the single-add endpoint
+  // validates one: a non-empty question and exactly 4 non-empty options.
+  async bulkAddPractice(req: Request, res: Response): Promise<void> {
+    try {
+      const chapterId = Number(req.params.chapterId);
+      const { questions } = req.body;
+
+      if (!Array.isArray(questions) || questions.length === 0) {
+        res
+          .status(400)
+          .json({ success: false, message: "No questions to import" });
+        return;
+      }
+
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
+        res.status(404).json({ success: false, message: "Chapter not found" });
+        return;
+      }
+
+      for (const [i, q] of questions.entries()) {
+        const options: string[] = Array.isArray(q?.option) ? q.option : [];
+        if (!q?.question?.trim() || options.filter(Boolean).length !== 4) {
+          res.status(400).json({
+            success: false,
+            message: `Row ${i + 1}: question and all 4 options are required`,
+          });
+          return;
+        }
+      }
+
+      await prisma.$transaction(
+        questions.map((q: any) =>
+          prisma.chapterPractice.create({
+            data: {
+              chapterId,
+              question: q.question,
+              answer: q.answer,
+              options: {
+                create: q.option.map((optionText: string, i: number) => ({
+                  optionText,
+                  order: i,
+                })),
+              },
+            },
+          }),
+        ),
+      );
+
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+
+      res.status(201).json({ success: true, data: mapChapter(updated) });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  async addImportantQuestion(req: Request, res: Response): Promise<void> {
+    try {
+      const chapterId = Number(req.params.chapterId);
+      const { question, answer } = req.body;
+
+      if (!question?.trim()) {
+        res
+          .status(400)
+          .json({ success: false, message: "Question should not be empty" });
+        return;
+      }
+
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
+        res.status(404).json({ success: false, message: "Chapter not found" });
+        return;
+      }
+
+      await prisma.chapterImportantQuestion.create({
+        data: { chapterId, question, answer },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+
+      res.status(201).json({ success: true, data: mapChapter(updated) });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  async updateImportantQuestion(req: Request, res: Response): Promise<void> {
+    try {
+      const chapterId = Number(req.params.chapterId);
+      const itemId = Number(req.params.itemId);
+      const { question, answer } = req.body;
+
+      if (!question?.trim()) {
+        res
+          .status(400)
+          .json({ success: false, message: "Question should not be empty" });
+        return;
+      }
+
+      const existing = await prisma.chapterImportantQuestion.findFirst({
+        where: { id: itemId, chapterId },
+      });
+      if (!existing) {
+        res.status(404).json({ success: false, message: "Question not found" });
+        return;
+      }
+
+      await prisma.chapterImportantQuestion.update({
+        where: { id: itemId },
+        data: { question, answer },
+      });
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+
+      res.status(200).json({ success: true, data: mapChapter(updated) });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  // Bulk-import from the Excel/CSV important-question template — one
+  // transaction so a partially-bad file never leaves half its questions saved.
+  async bulkAddImportantQuestion(req: Request, res: Response): Promise<void> {
+    try {
+      const chapterId = Number(req.params.chapterId);
+      const { questions } = req.body;
+
+      if (!Array.isArray(questions) || questions.length === 0) {
+        res
+          .status(400)
+          .json({ success: false, message: "No questions to import" });
+        return;
+      }
+
+      const chapterExists = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+      });
+      if (!chapterExists) {
+        res.status(404).json({ success: false, message: "Chapter not found" });
+        return;
+      }
+
+      for (const [i, q] of questions.entries()) {
+        if (!q?.question?.trim()) {
+          res.status(400).json({
+            success: false,
+            message: `Row ${i + 1}: question is required`,
+          });
+          return;
+        }
+      }
+
+      await prisma.$transaction(
+        questions.map((q: any) =>
+          prisma.chapterImportantQuestion.create({
+            data: { chapterId, question: q.question, answer: q.answer },
+          }),
+        ),
+      );
+
+      const updated = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: chapterInclude,
+      });
+
+      res.status(201).json({ success: true, data: mapChapter(updated) });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }

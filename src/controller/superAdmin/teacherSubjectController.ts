@@ -1,8 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { Types } from "mongoose";
-import subCategories from "../../model/subCategories";
-import userCurrentAssign from "../../model/userCurrentAssign";
-import User from "../../model/user";
+import prisma from "../../db/prismaClient";
 
 class teacherSubjectController {
   async fetchGradeSubject(
@@ -11,41 +8,25 @@ class teacherSubjectController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const catId = req.params.catId as string;
-      const data = await subCategories.aggregate([
-        {
-          $match: {
-            categoryId: new Types.ObjectId(catId),
-            isActive: true,
-            isDeleted: false,
+      const catId = Number(req.params.catId);
+      if (!Number.isInteger(catId)) {
+        res.status(400).json({ success: false, message: "Invalid category id" });
+        return;
+      }
+
+      const data = await prisma.subCategory.findMany({
+        where: { categoryId: catId, isActive: true, isDeleted: false },
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          categoryId: true,
+          subSubCategories: {
+            where: { isActive: true, isDeleted: false },
+            select: { id: true, name: true, isActive: true },
           },
         },
-        {
-          $lookup: {
-            from: "subsubcategories",
-            let: { subCatId: "$_id" },
-            pipeline: [
-              {
-                $match: {
-                  $expr: { $eq: ["$subCategoryId", "$$subCatId"] },
-                  isActive: true,
-                  isDeleted: false,
-                },
-              },
-              { $project: { _id: 1, name: 1, isActive: 1 } },
-            ],
-            as: "subSubCategories",
-          },
-        },
-        {
-          $project: {
-            name: 1,
-            isActive: 1,
-            categoryId: 1,
-            subSubCategories: 1,
-          },
-        },
-      ]);
+      });
 
       res.status(200).json({ success: true, data });
     } catch (error: any) {
@@ -85,15 +66,10 @@ class teacherSubjectController {
         return;
       }
 
-      const duplicateSubjectIds = subjects
-        .map((subject: any) => subject.subsubCatId?.toString())
-        .filter(
-          (
-            subjectId: string | undefined,
-            index: number,
-            ids: (string | undefined)[],
-          ) => subjectId && ids.indexOf(subjectId) !== index,
-        );
+      const subsubCatIds = subjects.map((item: any) => Number(item.subsubCatId));
+      const duplicateSubjectIds = subsubCatIds.filter(
+        (id, index) => subsubCatIds.indexOf(id) !== index,
+      );
       if (duplicateSubjectIds.length > 0) {
         res.status(409).json({
           success: false,
@@ -102,110 +78,112 @@ class teacherSubjectController {
         return;
       }
 
+      const userIdNum = Number(userId);
+      const categoryIdNum = Number(categoryId);
+      const subCatIdNum = Number(subCatId);
+
       // Scoped to this exact grade (subCatId): the same subject in a
       // different grade has its own subsubCatId, so it never conflicts here.
-      const existingAssignments = await userCurrentAssign.find({
-        userId: { $ne: userId },
-        currentActive: { $ne: false },
-        "assignMenu.submenu.subCatId": subCatId,
+      const conflict = await prisma.assignMenuSubject.findFirst({
+        where: {
+          subsubCatId: { in: subsubCatIds },
+          assignMenuGrade: {
+            subCatId: subCatIdNum,
+            assignMenuCategory: {
+              teacherAssignment: {
+                userId: { not: userIdNum },
+                currentActive: true,
+              },
+            },
+          },
+        },
+        include: {
+          assignMenuGrade: {
+            include: {
+              assignMenuCategory: { include: { teacherAssignment: true } },
+            },
+          },
+        },
       });
 
-      let conflictingSubject:
-        | { subsubCatId: any; subsubcatName: string }
-        | undefined;
-      let conflictingTeacherId: any;
-
-      for (const assignment of existingAssignments) {
-        const grade = assignment.assignMenu
-          .flatMap((category) => category.submenu)
-          .find((grade) => grade.subCatId.toString() === subCatId);
-        if (!grade) continue;
-
-        const match = grade.subjectMenu.find((subject) =>
-          subjects.some(
-            (item: any) =>
-              item.subsubCatId?.toString() === subject.subsubCatId.toString(),
-          ),
-        );
-        if (match) {
-          conflictingSubject = match;
-          conflictingTeacherId = assignment.userId;
-          break;
-        }
-      }
-
-      if (conflictingSubject) {
-        const conflictingTeacher = await User.findById(
-          conflictingTeacherId,
-        ).select("fullname");
+      if (conflict) {
+        const conflictingTeacherId =
+          conflict.assignMenuGrade.assignMenuCategory.teacherAssignment.userId;
+        const conflictingTeacher = await prisma.user.findUnique({
+          where: { id: conflictingTeacherId },
+          select: { fullname: true },
+        });
         const teacherName = conflictingTeacher?.fullname ?? "another teacher";
         res.status(409).json({
           success: false,
-          message: `${subCatName} with ${conflictingSubject.subsubcatName} is already assigned to ${teacherName}`,
+          message: `${subCatName} with ${conflict.subsubcatName} is already assigned to ${teacherName}`,
         });
         return;
       }
 
-      const subjectMenu = subjects.map((item: any) => ({
-        subsubCatId: item.subsubCatId,
-        subsubcatName: item.subsubcatName,
-        isActive: true,
-      }));
-
-      let assignDoc = await userCurrentAssign.findOne({
-        userId,
-        currentActive: { $ne: false },
-      });
-      if (!assignDoc) {
-        assignDoc = new userCurrentAssign({
-          userId,
-          assignMenu: [
-            {
-              categoryId,
-              categoryName,
-              isActive: true,
-              submenu: [{ subCatId, subCatName, isActive: true, subjectMenu }],
-            },
-          ],
+      const data = await prisma.$transaction(async (tx) => {
+        const teacherAssignment = await tx.teacherAssignment.upsert({
+          where: { userId: userIdNum },
+          update: { currentActive: true },
+          create: { userId: userIdNum, currentActive: true },
         });
-      } else {
-        let categoryEntry = assignDoc.assignMenu.find(
-          (menu) => menu.categoryId.toString() === categoryId,
-        );
 
-        if (!categoryEntry) {
-          assignDoc.assignMenu.push({
-            categoryId,
+        const assignMenuCategory = await tx.assignMenuCategory.upsert({
+          where: {
+            teacherAssignmentId_categoryId: {
+              teacherAssignmentId: teacherAssignment.id,
+              categoryId: categoryIdNum,
+            },
+          },
+          update: { categoryName, isActive: true },
+          create: {
+            teacherAssignmentId: teacherAssignment.id,
+            categoryId: categoryIdNum,
             categoryName,
             isActive: true,
-            submenu: [{ subCatId, subCatName, isActive: true, subjectMenu }],
-          } as any);
-        } else {
-          let gradeEntry = categoryEntry.submenu.find(
-            (menu) => menu.subCatId.toString() === subCatId,
-          );
+          },
+        });
 
-          if (!gradeEntry) {
-            categoryEntry.submenu.push({
-              subCatId,
-              subCatName,
-              isActive: true,
-              subjectMenu,
-            } as any);
-          } else {
-            gradeEntry.subCatName = subCatName;
-            gradeEntry.subjectMenu = subjectMenu as any;
-            gradeEntry.isActive = true;
-          }
-        }
-      }
+        const assignMenuGrade = await tx.assignMenuGrade.upsert({
+          where: {
+            assignMenuCategoryId_subCatId: {
+              assignMenuCategoryId: assignMenuCategory.id,
+              subCatId: subCatIdNum,
+            },
+          },
+          update: { subCatName, isActive: true },
+          create: {
+            assignMenuCategoryId: assignMenuCategory.id,
+            subCatId: subCatIdNum,
+            subCatName,
+            isActive: true,
+          },
+        });
 
-      assignDoc.currentActive = true;
-      await assignDoc.save();
+        await tx.assignMenuSubject.deleteMany({
+          where: { assignMenuGradeId: assignMenuGrade.id },
+        });
+        await tx.assignMenuSubject.createMany({
+          data: subjects.map((item: any) => ({
+            assignMenuGradeId: assignMenuGrade.id,
+            subsubCatId: Number(item.subsubCatId),
+            subsubcatName: item.subsubcatName,
+            isActive: true,
+          })),
+        });
+
+        return tx.teacherAssignment.findUnique({
+          where: { id: teacherAssignment.id },
+          include: {
+            categories: { include: { grades: { include: { subjects: true } } } },
+          },
+        });
+      });
+
       res.status(200).json({
         success: true,
         message: "Teacher assignment saved successfully",
-        data: assignDoc,
+        data,
       });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -218,9 +196,12 @@ class teacherSubjectController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const data = await userCurrentAssign
-        .find({ currentActive: true })
-        .select("userId assignMenu");
+      const data = await prisma.teacherAssignment.findMany({
+        where: { currentActive: true },
+        include: {
+          categories: { include: { grades: { include: { subjects: true } } } },
+        },
+      });
 
       res.status(200).json({ success: true, data });
     } catch (error: any) {
@@ -244,8 +225,18 @@ class teacherSubjectController {
         return;
       }
 
-      const assignDoc = await userCurrentAssign.findOne({ userId });
-      if (!assignDoc) {
+      const grade = await prisma.assignMenuGrade.findFirst({
+        where: {
+          subCatId: Number(subCatId),
+          assignMenuCategory: {
+            categoryId: Number(categoryId),
+            teacherAssignment: { userId: Number(userId) },
+          },
+        },
+        select: { id: true, assignMenuCategoryId: true },
+      });
+
+      if (!grade) {
         res.status(404).json({
           success: false,
           message: "Teacher assignment was not found",
@@ -253,22 +244,15 @@ class teacherSubjectController {
         return;
       }
 
-      const categoryEntry = assignDoc.assignMenu.find(
-        (menu) => menu.categoryId.toString() === categoryId,
-      );
-      if (categoryEntry) {
-        categoryEntry.submenu = categoryEntry.submenu.filter(
-          (menu) => menu.subCatId.toString() !== subCatId,
-        ) as typeof categoryEntry.submenu;
-        assignDoc.assignMenu = assignDoc.assignMenu.filter(
-          (menu) => menu.submenu.length > 0,
-        ) as typeof assignDoc.assignMenu;
-      }
+      await prisma.assignMenuGrade.delete({ where: { id: grade.id } });
 
-      if (assignDoc.assignMenu.length === 0) {
-        await userCurrentAssign.deleteOne({ _id: assignDoc._id });
-      } else {
-        await assignDoc.save();
+      const remainingGrades = await prisma.assignMenuGrade.count({
+        where: { assignMenuCategoryId: grade.assignMenuCategoryId },
+      });
+      if (remainingGrades === 0) {
+        await prisma.assignMenuCategory.delete({
+          where: { id: grade.assignMenuCategoryId },
+        });
       }
 
       res.status(200).json({

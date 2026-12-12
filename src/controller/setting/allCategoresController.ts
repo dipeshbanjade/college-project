@@ -1,8 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import Category from "../../model/categories";
-import subCategories from "../../model/subCategories";
-import subsubCategories from "../../model/subsubCategories";
-import userCurrentAssign from "../../model/userCurrentAssign";
+import prisma from "../../db/prismaClient";
 
 class allCategoriesController {
   async getAllCategories(
@@ -16,14 +13,18 @@ class allCategoriesController {
       const searchQuery = req.query.search as string;
       const skip = (page - 1) * limit;
 
-      const filter: any = { isDeleted: { $ne: true } };
+      const where: any = { isDeleted: false };
       if (searchQuery) {
-        filter.name = { $regex: searchQuery, $options: "i" };
+        where.name = { contains: searchQuery };
       }
-      const total = await Category.countDocuments(filter);
+      const total = await prisma.category.count({ where });
       const totalPages = Math.ceil(total / limit);
 
-      const categories = await Category.find(filter).skip(skip).limit(limit);
+      const categories = await prisma.category.findMany({
+        where,
+        skip,
+        take: limit,
+      });
       res.status(200).json({
         success: true,
         data: categories,
@@ -49,7 +50,7 @@ class allCategoriesController {
   ): Promise<void> {
     try {
       const { name, description } = req.body;
-      const createdBy = (req as any).user.id;
+      const createdBy = String(req.user!.id);
       if (!name || !description) {
         res.status(400).json({
           success: false,
@@ -57,7 +58,9 @@ class allCategoriesController {
         });
         return;
       }
-      const existingCategory = await Category.findOne({ name });
+      const existingCategory = await prisma.category.findFirst({
+        where: { name },
+      });
       if (existingCategory) {
         res.status(400).json({
           success: false,
@@ -66,12 +69,13 @@ class allCategoriesController {
         return;
       }
 
-      const saveCategory = new Category({
-        name,
-        description,
-        createdBy,
+      const saveCategory = await prisma.category.create({
+        data: {
+          name,
+          description,
+          createdBy,
+        },
       });
-      await saveCategory.save();
       res.status(201).json({
         success: true,
         message: "Category created successfully",
@@ -91,7 +95,11 @@ class allCategoriesController {
     next: NextFunction,
   ): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid category id" });
+        return;
+      }
       const { name, description } = req.body;
       if (!name && !description) {
         res.status(400).json({
@@ -101,9 +109,8 @@ class allCategoriesController {
         return;
       }
       if (name) {
-        const existingCategory = await Category.findOne({
-          name,
-          _id: { $ne: id },
+        const existingCategory = await prisma.category.findFirst({
+          where: { name, id: { not: id } },
         });
         if (existingCategory) {
           res.status(400).json({
@@ -113,18 +120,21 @@ class allCategoriesController {
           return;
         }
       }
-      const updatedCategory = await Category.findByIdAndUpdate(
-        id,
-        { ...(name && { name }), ...(description && { description }) },
-        { returnDocument: "after", runValidators: true },
-      );
-      if (!updatedCategory) {
+      const existing = await prisma.category.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "Category not found",
         });
         return;
       }
+      const updatedCategory = await prisma.category.update({
+        where: { id },
+        data: {
+          ...(name && { name }),
+          ...(description && { description }),
+        },
+      });
       res.status(200).json({
         success: true,
         message: "Category updated successfully",
@@ -140,19 +150,23 @@ class allCategoriesController {
 
   async deleteCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
-      const deletedCategory = await Category.findByIdAndUpdate(
-        id,
-        { isDeleted: true, isActive: false },
-        { returnDocument: "after" },
-      );
-      if (!deletedCategory) {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid category id" });
+        return;
+      }
+      const existing = await prisma.category.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "Category not found",
         });
         return;
       }
+      await prisma.category.update({
+        where: { id },
+        data: { isDeleted: true, isActive: false },
+      });
       res.status(200).json({
         success: true,
         message: "Category deleted successfully",
@@ -176,17 +190,25 @@ class allCategoriesController {
       const skip = (page - 1) * limit;
       const searchQuery = req.query.search as string;
       const categoryId = req.query.categoryId as string | undefined;
-      const filter: any = { isDeleted: { $ne: true } };
+      const where: any = { isDeleted: false };
       if (searchQuery) {
-        filter.name = { $regex: searchQuery, $options: "i" };
+        where.name = { contains: searchQuery };
       }
       if (categoryId) {
-        filter.categoryId = categoryId;
+        if (!Number.isInteger(Number(categoryId))) {
+          res.status(400).json({ success: false, message: "Invalid category id" });
+          return;
+        }
+        where.categoryId = Number(categoryId);
       }
 
-      const total = await subCategories.countDocuments(filter);
+      const total = await prisma.subCategory.count({ where });
       const totalPages = Math.ceil(total / limit);
-      const subcat = await subCategories.find(filter).skip(skip).limit(limit);
+      const subcat = await prisma.subCategory.findMany({
+        where,
+        skip,
+        take: limit,
+      });
       res.status(200).json({
         success: true,
         data: subcat,
@@ -212,7 +234,7 @@ class allCategoriesController {
   ): Promise<void> {
     try {
       const { name, description, categoryId } = req.body;
-      const createdBy = (req as any).user.id;
+      const createdBy = req.user!.id;
       if (!name || !description || !categoryId) {
         res.status(400).json({
           success: false,
@@ -220,7 +242,14 @@ class allCategoriesController {
         });
         return;
       }
-      const existingCategory = await subCategories.findOne({ name });
+      const categoryIdNum = Number(categoryId);
+      if (!Number.isInteger(categoryIdNum)) {
+        res.status(400).json({ success: false, message: "Invalid category id" });
+        return;
+      }
+      const existingCategory = await prisma.subCategory.findFirst({
+        where: { name },
+      });
       if (existingCategory) {
         res.status(400).json({
           success: false,
@@ -228,13 +257,9 @@ class allCategoriesController {
         });
         return;
       }
-      const saveSubCategory = new subCategories({
-        name,
-        description,
-        createdBy,
-        categoryId,
+      const saveSubCategory = await prisma.subCategory.create({
+        data: { name, description, createdBy, categoryId: categoryIdNum },
       });
-      await saveSubCategory.save();
       res.status(201).json({
         success: true,
         message: "SubCategory created successfully",
@@ -250,7 +275,11 @@ class allCategoriesController {
 
   async editSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid subcategory id" });
+        return;
+      }
       const { name, description, categoryId } = req.body;
       if (!name && !description && !categoryId) {
         res.status(400).json({
@@ -260,9 +289,8 @@ class allCategoriesController {
         return;
       }
       if (name) {
-        const existingSubCategory = await subCategories.findOne({
-          name,
-          _id: { $ne: id },
+        const existingSubCategory = await prisma.subCategory.findFirst({
+          where: { name, id: { not: id } },
         });
         if (existingSubCategory) {
           res.status(400).json({
@@ -272,22 +300,22 @@ class allCategoriesController {
           return;
         }
       }
-      const updatedSubCategory = await subCategories.findByIdAndUpdate(
-        id,
-        {
-          ...(name && { name }),
-          ...(description && { description }),
-          ...(categoryId && { categoryId }),
-        },
-        { returnDocument: "after", runValidators: true },
-      );
-      if (!updatedSubCategory) {
+      const existing = await prisma.subCategory.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "SubCategory not found",
         });
         return;
       }
+      const updatedSubCategory = await prisma.subCategory.update({
+        where: { id },
+        data: {
+          ...(name && { name }),
+          ...(description && { description }),
+          ...(categoryId !== undefined && { categoryId: Number(categoryId) }),
+        },
+      });
       res.status(200).json({
         success: true,
         message: "SubCategory updated successfully",
@@ -303,19 +331,23 @@ class allCategoriesController {
 
   async deleteSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
-      const deletedSubCategory = await subCategories.findByIdAndUpdate(
-        id,
-        { isDeleted: true, isActive: false },
-        { returnDocument: "after" },
-      );
-      if (!deletedSubCategory) {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ success: false, message: "Invalid subcategory id" });
+        return;
+      }
+      const existing = await prisma.subCategory.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "SubCategory not found",
         });
         return;
       }
+      await prisma.subCategory.update({
+        where: { id },
+        data: { isDeleted: true, isActive: false },
+      });
       res.status(200).json({
         success: true,
         message: "SubCategory deleted successfully",
@@ -330,9 +362,15 @@ class allCategoriesController {
 
   async saveSubSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { name, description, categoryId, subCategoryId, subjectId } =
-        req.body;
-      const createdBy = (req as any).user.id;
+      const {
+        name,
+        description,
+        categoryId,
+        subCategoryId,
+        subjectId,
+        googleMeetEnabled,
+      } = req.body;
+      const createdBy = req.user!.id;
       if (
         !name ||
         !description ||
@@ -347,9 +385,19 @@ class allCategoriesController {
         });
         return;
       }
-      const existingSubSubCategory = await subsubCategories.findOne({
-        subCategoryId: subCategoryId,
-        subjectId: subjectId,
+      const categoryIdNum = Number(categoryId);
+      const subCategoryIdNum = Number(subCategoryId);
+      const subjectIdNum = Number(subjectId);
+      if (
+        !Number.isInteger(categoryIdNum) ||
+        !Number.isInteger(subCategoryIdNum) ||
+        !Number.isInteger(subjectIdNum)
+      ) {
+        res.status(400).json({ success: false, message: "Invalid id provided" });
+        return;
+      }
+      const existingSubSubCategory = await prisma.subSubCategory.findFirst({
+        where: { subCategoryId: subCategoryIdNum, subjectId: subjectIdNum },
       });
       if (existingSubSubCategory) {
         res.status(400).json({
@@ -358,15 +406,17 @@ class allCategoriesController {
         });
         return;
       }
-      const saveSubSubCategory = new subsubCategories({
-        name,
-        description,
-        createdBy,
-        categoryId,
-        subCategoryId,
-        subjectId,
+      const saveSubSubCategory = await prisma.subSubCategory.create({
+        data: {
+          name,
+          description,
+          createdBy,
+          categoryId: categoryIdNum,
+          subCategoryId: subCategoryIdNum,
+          subjectId: subjectIdNum,
+          ...(typeof googleMeetEnabled === "boolean" && { googleMeetEnabled }),
+        },
       });
-      await saveSubSubCategory.save();
       res.status(201).json({
         success: true,
         message: "SubSubCategory created successfully",
@@ -382,15 +432,29 @@ class allCategoriesController {
 
   async editSubSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
-      const { name, description, categoryId, subCategoryId, subjectId } =
-        req.body;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res
+          .status(400)
+          .json({ success: false, message: "Invalid subsubcategory id" });
+        return;
+      }
+      const {
+        name,
+        description,
+        categoryId,
+        subCategoryId,
+        subjectId,
+        googleMeetEnabled,
+      } = req.body;
+      const hasGoogleMeetToggle = typeof googleMeetEnabled === "boolean";
       if (
         !name &&
         !description &&
         !categoryId &&
         !subCategoryId &&
-        !subjectId
+        !subjectId &&
+        !hasGoogleMeetToggle
       ) {
         res.status(400).json({
           success: false,
@@ -398,7 +462,7 @@ class allCategoriesController {
         });
         return;
       }
-      const current = await subsubCategories.findById(id);
+      const current = await prisma.subSubCategory.findUnique({ where: { id } });
       if (!current) {
         res.status(404).json({
           success: false,
@@ -408,12 +472,18 @@ class allCategoriesController {
       }
 
       if (name) {
-        const existingSubSubCategory = await subsubCategories.findOne({
-          _id: { $ne: id },
-          name,
-          subCategoryId: subCategoryId ?? current.subCategoryId,
-          subjectId: subjectId ?? current.subjectId,
-          isDeleted: false,
+        const existingSubSubCategory = await prisma.subSubCategory.findFirst({
+          where: {
+            id: { not: id },
+            name,
+            subCategoryId:
+              subCategoryId !== undefined
+                ? Number(subCategoryId)
+                : current.subCategoryId,
+            subjectId:
+              subjectId !== undefined ? Number(subjectId) : current.subjectId,
+            isDeleted: false,
+          },
         });
         if (existingSubSubCategory) {
           res.status(400).json({
@@ -423,24 +493,19 @@ class allCategoriesController {
           return;
         }
       }
-      const updatedSubSubCategory = await subsubCategories.findByIdAndUpdate(
-        id,
-        {
+      const updatedSubSubCategory = await prisma.subSubCategory.update({
+        where: { id },
+        data: {
           ...(name && { name }),
           ...(description && { description }),
-          ...(categoryId && { categoryId }),
-          ...(subCategoryId && { subCategoryId }),
-          ...(subjectId && { subjectId }),
+          ...(categoryId !== undefined && { categoryId: Number(categoryId) }),
+          ...(subCategoryId !== undefined && {
+            subCategoryId: Number(subCategoryId),
+          }),
+          ...(subjectId !== undefined && { subjectId: Number(subjectId) }),
+          ...(hasGoogleMeetToggle && { googleMeetEnabled }),
         },
-        { returnDocument: "after", runValidators: true },
-      );
-      if (!updatedSubSubCategory) {
-        res.status(404).json({
-          success: false,
-          message: "SubSubCategory not found",
-        });
-        return;
-      }
+      });
       res.status(200).json({
         success: true,
         message: "SubSubCategory updated successfully",
@@ -456,22 +521,96 @@ class allCategoriesController {
 
   async deleteSubSubCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
-      const deletedSubSubCategory = await subsubCategories.findByIdAndUpdate(
-        id,
-        { isDeleted: true, isActive: false },
-        { returnDocument: "after" },
-      );
-      if (!deletedSubSubCategory) {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res
+          .status(400)
+          .json({ success: false, message: "Invalid subsubcategory id" });
+        return;
+      }
+      const existing = await prisma.subSubCategory.findUnique({ where: { id } });
+      if (!existing) {
         res.status(404).json({
           success: false,
           message: "SubSubCategory not found",
         });
         return;
       }
+      await prisma.subSubCategory.update({
+        where: { id },
+        data: { isDeleted: true, isActive: false },
+      });
       res.status(200).json({
         success: true,
         message: "SubSubCategory deleted successfully",
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
+  }
+
+  // Superadmin report: enrolled-learner count + browse count per course
+  // (SubSubCategory), sortable by either metric and searchable by name.
+  async fetchSubjectReport(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const page = parseInt(req.query.page as string) || 1;
+      const limit = parseInt(req.query.limit as string) || 20;
+      const skip = (page - 1) * limit;
+      const searchQuery = req.query.search as string | undefined;
+      const sortBy = (req.query.sortBy as string) || "popular";
+
+      const where: any = { isDeleted: false };
+      if (searchQuery) {
+        where.OR = [
+          { name: { contains: searchQuery } },
+          { subject: { subjectName: { contains: searchQuery } } },
+        ];
+      }
+
+      const subSubCategories = await prisma.subSubCategory.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          category: { select: { id: true, name: true } },
+          subCategory: { select: { id: true, name: true } },
+          subject: { select: { id: true, subjectName: true } },
+          _count: { select: { userLinks: true, accessLogs: true } },
+        },
+      });
+
+      const report = subSubCategories.map((item) => ({
+        id: item.id,
+        courseName: item.name || item.subject?.subjectName || "Untitled",
+        categoryName: item.category?.name ?? "-",
+        subCategoryName: item.subCategory?.name ?? "-",
+        subjectName: item.subject?.subjectName ?? "-",
+        enrolledCount: item._count.userLinks,
+        browseCount: item._count.accessLogs,
+      }));
+
+      report.sort((a, b) => {
+        if (sortBy === "enrolled") return b.enrolledCount - a.enrolledCount;
+        if (sortBy === "browsed") return b.browseCount - a.browseCount;
+        return (
+          b.enrolledCount + b.browseCount - (a.enrolledCount + a.browseCount)
+        );
+      });
+
+      const total = report.length;
+      const totalPages = Math.ceil(total / limit) || 1;
+
+      res.status(200).json({
+        success: true,
+        data: report.slice(skip, skip + limit),
+        pagination: { page, limit, total, totalPages },
       });
     } catch (error: any) {
       res.status(500).json({
@@ -494,13 +633,39 @@ class allCategoriesController {
         return;
       }
 
-      const assignDoc = await userCurrentAssign
-        .findOne({ userId: teacherId, currentActive: { $ne: false } })
-        .select("assignMenu");
+      const assignment = await prisma.teacherAssignment.findFirst({
+        where: { userId: teacherId, currentActive: true },
+        include: {
+          categories: {
+            include: {
+              grades: {
+                include: {
+                  subjects: {
+                    include: {
+                      subSubCategory: { select: { googleMeetEnabled: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const assignMenu = (assignment?.categories ?? []).map((category) => ({
+        ...category,
+        grades: category.grades.map((grade) => ({
+          ...grade,
+          subjects: grade.subjects.map((subject) => ({
+            ...subject,
+            googleMeetEnabled: subject.subSubCategory?.googleMeetEnabled ?? false,
+          })),
+        })),
+      }));
 
       res.status(200).json({
         success: true,
-        assignMenu: assignDoc?.assignMenu || [],
+        assignMenu,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -523,24 +688,25 @@ class allCategoriesController {
       const subCategoryId = req?.query?.subCategoryId as string | undefined;
       const categoryId = req?.query?.categoryId as string | undefined;
 
-      const filter: any = { isDeleted: { $ne: true } };
+      const where: any = { isDeleted: false };
       if (searchQuery) {
-        filter.name = { $regex: searchQuery, $options: "i" };
+        where.name = { contains: searchQuery };
       }
       if (subCategoryId) {
-        filter.subCategoryId = subCategoryId;
+        where.subCategoryId = Number(subCategoryId);
       }
       if (categoryId) {
-        filter.categoryId = categoryId;
+        where.categoryId = Number(categoryId);
       }
 
-      const total = await subsubCategories.countDocuments(filter);
+      const total = await prisma.subSubCategory.count({ where });
       const totalPages = Math.ceil(total / limit);
 
-      const subsubCatData = await subsubCategories
-        .find(filter)
-        .skip(skip)
-        .limit(limit);
+      const subsubCatData = await prisma.subSubCategory.findMany({
+        where,
+        skip,
+        take: limit,
+      });
 
       res.status(200).json({
         success: true,
