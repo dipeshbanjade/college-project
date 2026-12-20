@@ -244,6 +244,7 @@ model ChapterContent {
   chapterId Int
   title     String
   content   String?  @db.LongText
+  order     Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

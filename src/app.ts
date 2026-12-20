@@ -19,7 +19,12 @@ dotenv.config({ path: envPath });
 const app = express();
 app.use(
   cors({
-    origin: ["https://app.munsoftware.com", "http://localhost:5173"],
+    origin: [
+      "https://app.munsoftware.com",
+      "http://localhost:5173",
+      "http://localhost:3000",
+      "http://localhost:8093",
+    ],
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,

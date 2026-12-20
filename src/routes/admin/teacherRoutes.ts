@@ -111,6 +111,12 @@ router.patch(
   chapterContentController.updateContent,
 );
 
+router.delete(
+  "/chapter/:chapterId/content/:itemId",
+  isAuthenticated,
+  chapterContentController.deleteContent,
+);
+
 router.post(
   "/chapter/:chapterId/video",
   isAuthenticated,
@@ -121,6 +127,12 @@ router.patch(
   "/chapter/:chapterId/video/:itemId",
   isAuthenticated,
   chapterContentController.updateVideo,
+);
+
+router.delete(
+  "/chapter/:chapterId/video/:itemId",
+  isAuthenticated,
+  chapterContentController.deleteVideo,
 );
 
 router.post(
@@ -142,6 +154,12 @@ router.patch(
   chapterContentController.updatePdf,
 );
 
+router.delete(
+  "/chapter/:chapterId/pdf/:itemId",
+  isAuthenticated,
+  chapterContentController.deletePdf,
+);
+
 router.post(
   "/chapter/:chapterId/assignment",
   isAuthenticated,
@@ -154,6 +172,12 @@ router.patch(
   chapterContentController.updateAssignment,
 );
 
+router.delete(
+  "/chapter/:chapterId/assignment/:itemId",
+  isAuthenticated,
+  chapterContentController.deleteAssignment,
+);
+
 router.post(
   "/chapter/:chapterId/practice",
   isAuthenticated,
@@ -164,6 +188,12 @@ router.patch(
   "/chapter/:chapterId/practice/:itemId",
   isAuthenticated,
   chapterContentController.updatePractice,
+);
+
+router.delete(
+  "/chapter/:chapterId/practice/:itemId",
+  isAuthenticated,
+  chapterContentController.deletePractice,
 );
 
 router.post(
@@ -182,6 +212,12 @@ router.patch(
   "/chapter/:chapterId/important-question/:itemId",
   isAuthenticated,
   chapterContentController.updateImportantQuestion,
+);
+
+router.delete(
+  "/chapter/:chapterId/important-question/:itemId",
+  isAuthenticated,
+  chapterContentController.deleteImportantQuestion,
 );
 
 router.post(
